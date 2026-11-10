@@ -2,6 +2,7 @@
 
 # Tiny Tapeout Verilog Project Template
 
+- **The Project: https://blog.janestreet.com/protocol-emulator-asic-competition/**
 - [Read the documentation for project](docs/info.md)
 
 ## What is Tiny Tapeout?
