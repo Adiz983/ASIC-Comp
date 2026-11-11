@@ -13,6 +13,7 @@ project:
 
   source_files:
     - "project.v"
+    - "sram_bb.v"
 
 pinout:
   # Inputs
