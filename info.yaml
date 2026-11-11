@@ -1,26 +1,19 @@
 # Tiny Tapeout project information
 project:
-  title:        ""      " Barellel Threaded Protocol emulator" 
-  author:       ""      "Adiz Fazilov, Jason Evans"
-  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  ""       "4-thread barrel-processor protocol emulator for bit-banging UART, SPI, I2C and more"
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     25000000      # Clock frequency in Hz (or 0 if not applicable)
+  title:        "Barrel-Threaded Protocol Emulator"
+  author:       "Adiz Fazilov, Jason Evans"
+  discord:      ""
+  description:  "4-thread barrel-processor protocol emulator for bit-banging UART, SPI, I2C and more"
+  language:     "Verilog"
+  clock_hz:     25000000
 
-  # How many tiles your design occupies? A single tile is about 202x155 uM.
-  tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
+  tiles: "8x4"
 
-  # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_Adiz983"
+  top_module:  "tt_um_adiz983"
 
-  # List your project's source files here.
-  # Source files must be in ./src and you must list each source file separately, one per line.
-  # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
 
-# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
-# This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
   ui[0]: "HOST_SCK"
