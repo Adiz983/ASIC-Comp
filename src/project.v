@@ -5,7 +5,7 @@
 
 `default_nettype none
 
-// Minimal demo of the IHP RM_IHPSG13_1P_256x16_c2_bm_bist SRAM macro on IHP SG13CMOS5L.
+// Minimal demo of the IHP RM_IHPSG13_1P_512x32_c2_bm_bist SRAM macro on IHP SG13CMOS5L.
 //
 // One command per clock cycle, sampled on the rising edge of clk:
 //   ui_in[7:6] = 2'b00: read       - the SRAM reads the word at the address register
@@ -37,7 +37,7 @@ module tt_um_adiz983 (
 
   reg  [7:0]  addr;
   wire        write = cmd_q[1];
-  wire [15:0] dout;
+  wire [31:0] dout;
 
   always @(posedge clk) begin
     men_q  <= rst_n;
@@ -51,24 +51,24 @@ module tt_um_adiz983 (
   end
 
   // The instance name ("sram") is referenced by MACROS and PDN_MACRO_CONNECTIONS in src/config.json
-  RM_IHPSG13_1P_256x16_c2_bm_bist sram (
+  RM_IHPSG13_1P_512x32_c2_bm_bist sram (
       .A_CLK      (clk),
       .A_MEN      (men_q),
       .A_WEN      (write),
       .A_REN      (~write),
-      .A_ADDR     (addr),
-      .A_DIN      ({data_q, data_q}),
+      .A_ADDR     ({1'b0, addr}),
+      .A_DIN      ({4{data_q}}),
       .A_DLY      (1'b1),               // must be tied high (see the macro datasheet)
       .A_DOUT     (dout),
-      .A_BM       (cmd_q[0] ? 16'hFF00 : 16'h00FF),
+      .A_BM       (cmd_q[0] ? 32'h0000FF00 : 32'h000000FF),
       .A_BIST_CLK (1'b0),
       .A_BIST_EN  (1'b0),
       .A_BIST_MEN (1'b0),
       .A_BIST_WEN (1'b0),
       .A_BIST_REN (1'b0),
-      .A_BIST_ADDR(8'd0),
-      .A_BIST_DIN (16'd0),
-      .A_BIST_BM  (16'd0)
+      .A_BIST_ADDR(9'd0),
+      .A_BIST_DIN (32'd0),
+      .A_BIST_BM  (32'd0)
   );
 
   assign uo_out  = ui_in[0] ? dout[15:8] : dout[7:0];
