@@ -36,16 +36,19 @@ instruction's write wins if they hit the same pin.
 | 0 | `jmp` | `[15:12]` pin, `[11:9]` cond, `[8:0]` address | cond 0 always, 1 `x--`, 2 `y--`, 3 `pin` high, 4 `!pin` (pin low). `x--`/`y--` jump if non-zero before decrementing, and always decrement (wraps at 16 bits) |
 | 1 | `wait` | `[4]` polarity, `[3:0]` pin | stall until the input pin equals polarity |
 | 2 | `set` | `[15:13]` dest, `[7:0]` imm | dest 0 pins, 1 pindirs (5-bit imm, at `set_base`), 2 x, 3 y (8-bit imm) |
-| 3 | `out` | `[15:13]` dest, `[5:0]` count 1..32 | shift `count` bits out of the OSR (LSB first). dest 0 pins, 1 x, 2 y, 3 pindirs, 4 null |
-| 4 | `pull` | none | load the OSR from the thread's TX FIFO; stall if empty |
+| 3 | `out` | `[15:13]` dest, `[5:0]` count 1..32 | shift `count` bits out of the OSR. dest 0 pins (at `out_base`), 1 x, 2 y, 3 pindirs, 4 null. LSB first by default; with `msb` the OSR is `word_bits` wide and the top bits go first |
+| 4 | `pull` | none | load the OSR from the thread's TX FIFO (low `word_bits` bits); stall if empty |
 | 5 | `halt` | none | stop the thread |
+| 6 | `in` | `[15:13]` source, `[5:0]` count 1..32 | shift `count` bits into the ISR. source 0 input pins (from `in_base`), 1 x, 2 y, 3 null. LSB-first fill by default (the first bit lands in bit 0); with `msb` each new bit enters at the bottom and the ISR shifts left. Either way a finished N-bit word is right-aligned |
+| 7 | `push` | none | append the ISR to the thread's RX FIFO and clear it |
 
-Opcodes 6 to 15 are reserved and illegal.
+Opcodes 8 to 15 are reserved and illegal.
 
 ## Per-thread configuration (written by the host)
 
-`pc`, `div`, `set_base`, `out_base`, `side_base`, TX FIFO contents. `x`, `y`
-and the OSR start at 0.
+`pc`, `div`, `set_base`, `out_base`, `side_base`, `in_base`, `msb` (shift
+direction for `in`/`out`), `word_bits` (OSR width for `pull`, default 32),
+TX FIFO contents. `x`, `y`, the OSR and the ISR start at 0.
 
 ## Assembler syntax
 
@@ -58,12 +61,21 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 
 ## Not in v0 yet (planned, in this order)
 
-1. `in` / `push` and an RX FIFO (UART RX, SPI MISO)
+1. I2C example (open-drain by toggling pindirs, clock stretching with `wait`)
 2. `mov` and ALU operations
 3. IRQ flags for thread-to-thread signalling
 4. CRC unit with a programmable polynomial, NRZI, bit-stuffing (low-speed USB)
 5. Autopush / autopull, so shifting does not cost instruction slots (fast SPI)
 6. Per-pin ownership and a protocol-pin mapping onto the 24 chip pins
+7. RX FIFO depth limit and overflow behaviour (the model's FIFOs are unbounded)
+
+## Example programs (all checked in `tools/pbsim.py`)
+
+| Program | Checked against |
+|---------|-----------------|
+| `uart_tx.asm` | decoded like a 115200-baud receiver at the nominal bit time |
+| `uart_rx.asm` | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
+| `spi_master.asm` | mode 0 slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
 
 ## Open items
 
