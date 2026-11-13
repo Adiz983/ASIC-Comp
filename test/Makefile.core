@@ -1,0 +1,19 @@
+# Core-level test: RTL (pb_core) against the Python model.
+#   source ../.venv/bin/activate   (or the venv at the repo root)
+#   make -B -f Makefile.core
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+SRAM_MODEL = $(PWD)/sram_model/RM_IHPSG13_1P_512x32_c2_bm_bist.v $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+
+SIM_BUILD = sim_build/core
+VERILOG_SOURCES += $(SRAM_MODEL)
+VERILOG_SOURCES += $(SRC_DIR)/pb_fifo.v $(SRC_DIR)/pb_exec.v $(SRC_DIR)/pb_core.v
+VERILOG_SOURCES += $(PWD)/tb_core.v
+COMPILE_ARGS += -DFUNCTIONAL -DSIM
+FST ?= -fst
+
+TOPLEVEL = tb_core
+COCOTB_TEST_MODULES = test_core
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

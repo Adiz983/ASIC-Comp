@@ -62,6 +62,25 @@ TX FIFO contents. `x`, `y`, the OSR and the ISR start at 0.
   I2C program stops, but words still queued would start a new transaction, so
   the host flushes the TX FIFO when it sees a NACK.
 
+## RTL core v0.1 (`src/pb_*.v`)
+
+One thread, issuing every 4th cycle (the same schedule as `pbsim.SCHED`).
+One visit: c0 issue, c1 the SRAM samples the address, c2 `pb_exec` decodes the
+instruction on the macro output and the thread state updates, c3 new pin values
+are visible. The model has no pipeline latency, so `test/test_core.py` compares
+pin values and spacing and allows one constant offset.
+
+| Host register | Contents |
+|---------------|----------|
+| 0 | bit 0 run, bit 1 soft reset (clears the thread and both FIFOs) |
+| 1 | `[7:0]` div |
+| 2 | `[3:0]` set_base, `[7:4]` out_base, `[11:8]` side_base, `[15:12]` in_base |
+| 3 | bit 0 msb, `[13:8]` word_bits (reset value 32) |
+| 4 | `[15:0]` od |
+
+The program is written through the `prog_*` port while run = 0. FIFOs are 4 words
+deep; unlike the model, `push` stalls when the RX FIFO is full.
+
 ## Assembler syntax
 
 ```
@@ -79,7 +98,7 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 4. CRC unit with a programmable polynomial, NRZI, bit-stuffing (low-speed USB)
 5. Autopush / autopull, so shifting does not cost instruction slots (fast SPI)
 6. Per-pin ownership and a protocol-pin mapping onto the 24 chip pins
-7. RX FIFO depth limit and overflow behaviour (the model's FIFOs are unbounded)
+7. Model: bounded FIFOs (the RTL has depth 4 and stalls `push` when full; the model's FIFOs are unbounded)
 
 ## Example programs (all checked in `tools/pbsim.py`)
 

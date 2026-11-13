@@ -1,0 +1,174 @@
+// Combinational execute stage for one instruction (ISA v0, design/isa.md).
+// It mirrors run() in tools/pbsim.py: if you change one, change the other.
+// Outputs are the thread's next state if the instruction completes (done).
+// A stalled instruction (done = 0) changes nothing except the side-set pins.
+`default_nettype none
+
+module pb_exec (
+    input  wire [31:0] instr,
+    // thread state
+    input  wire [8:0]  pc,
+    input  wire [15:0] x,
+    input  wire [15:0] y,
+    input  wire [31:0] osr,
+    input  wire [31:0] isr,
+    input  wire [5:0]  isr_cnt,
+    input  wire [15:0] pins,
+    input  wire [15:0] dirs,
+    input  wire [15:0] pins_in,
+    // thread configuration
+    input  wire [3:0]  set_base,
+    input  wire [3:0]  out_base,
+    input  wire [3:0]  side_base,
+    input  wire [3:0]  in_base,
+    input  wire        msb,
+    input  wire [5:0]  word_bits,
+    // FIFO status
+    input  wire        txf_empty,
+    input  wire        rxf_full,
+    input  wire [31:0] txf_head,
+    // results
+    output reg         done,
+    output reg         halt,
+    output reg         pop_tx,
+    output reg         push_rx,
+    output reg  [8:0]  pc_o,
+    output reg  [15:0] x_o,
+    output reg  [15:0] y_o,
+    output reg  [15:0] pins_o,
+    output reg  [15:0] dirs_o,
+    output reg  [31:0] osr_o,
+    output reg  [31:0] isr_o,
+    output reg  [5:0]  isr_cnt_o,
+    output wire [7:0]  delay_o
+);
+    function [31:0] mask;          // n low bits set (n = 32 gives all ones)
+        input [5:0] n;
+        begin
+            mask = (32'd1 << n) - 32'd1;
+        end
+    endfunction
+
+    function [15:0] put;           // write the low `width` bits of val at `base`
+        input [15:0] v;
+        input [3:0]  base;
+        input [5:0]  width;
+        input [31:0] val;
+        reg   [31:0] m;
+        begin
+            m   = (mask(width) << base) & 32'h0000FFFF;
+            put = (v & ~m[15:0]) | ((val << base) & m[15:0]);
+        end
+    endfunction
+
+    wire [3:0]  op     = instr[31:28];
+    wire        sen    = instr[19];
+    wire [2:0]  sval   = instr[18:16];
+    wire [15:0] opr    = instr[15:0];
+    wire [2:0]  dst    = opr[15:13];
+    wire [5:0]  n      = opr[5:0];
+    wire [8:0]  jaddr  = opr[8:0];
+    wire [2:0]  cnd    = opr[11:9];
+    wire        pinbit = pins_in[opr[15:12]];
+
+    assign delay_o = instr[27:20];
+
+    wire [15:0] pins_s = sen ? put(pins, side_base, 6'd3, {29'd0, sval}) : pins;
+
+    wire [31:0] m_n  = mask(n);
+    wire [31:0] m_wb = mask(word_bits);
+
+    wire [31:0] out_bits = msb ? ((osr >> (word_bits - n)) & m_n) : (osr & m_n);
+    wire [31:0] out_osr  = msb ? ((osr << n) & m_wb) : (osr >> n);
+
+    wire [31:0] in_src = (dst == 3'd0) ? ({16'd0, pins_in} >> in_base) :
+                         (dst == 3'd1) ? {16'd0, x} :
+                         (dst == 3'd2) ? {16'd0, y} : 32'd0;
+    wire [31:0] in_bits = in_src & m_n;
+    wire [6:0]  cnt_sum = {1'b0, isr_cnt} + {1'b0, n};
+
+    always @* begin
+        done      = 1'b1;
+        halt      = 1'b0;
+        pop_tx    = 1'b0;
+        push_rx   = 1'b0;
+        pc_o      = pc + 9'd1;
+        x_o       = x;
+        y_o       = y;
+        pins_o    = pins_s;
+        dirs_o    = dirs;
+        osr_o     = osr;
+        isr_o     = isr;
+        isr_cnt_o = isr_cnt;
+
+        case (op)
+            4'd0: begin                                   // jmp
+                case (cnd)
+                    3'd0: pc_o = jaddr;
+                    3'd1: begin
+                        if (x != 16'd0) pc_o = jaddr;
+                        x_o = x - 16'd1;
+                    end
+                    3'd2: begin
+                        if (y != 16'd0) pc_o = jaddr;
+                        y_o = y - 16'd1;
+                    end
+                    3'd3:    if (pinbit)  pc_o = jaddr;
+                    default: if (!pinbit) pc_o = jaddr;
+                endcase
+            end
+            4'd1: done = (pins_in[opr[3:0]] == opr[4]);   // wait
+            4'd2: begin                                   // set
+                case (dst)
+                    3'd0:    pins_o = put(pins_s, set_base, 6'd5, {24'd0, opr[7:0]});
+                    3'd1:    dirs_o = put(dirs,   set_base, 6'd5, {24'd0, opr[7:0]});
+                    3'd2:    x_o = {8'd0, opr[7:0]};
+                    default: y_o = {8'd0, opr[7:0]};
+                endcase
+            end
+            4'd3: begin                                   // out
+                osr_o = out_osr;
+                case (dst)
+                    3'd0: pins_o = put(pins_s, out_base, n, out_bits);
+                    3'd1: x_o = out_bits[15:0];
+                    3'd2: y_o = out_bits[15:0];
+                    3'd3: dirs_o = put(dirs, out_base, n, out_bits);
+                    default: ;
+                endcase
+            end
+            4'd4: begin                                   // pull
+                if (txf_empty) done = 1'b0;
+                else begin
+                    osr_o  = txf_head & m_wb;
+                    pop_tx = 1'b1;
+                end
+            end
+            4'd5: begin                                   // halt
+                done = 1'b0;
+                halt = 1'b1;
+            end
+            4'd6: begin                                   // in
+                if (msb) isr_o = (isr << n) | in_bits;
+                else     isr_o = isr | (in_bits << isr_cnt);
+                isr_cnt_o = (cnt_sum > 7'd32) ? 6'd32 : cnt_sum[5:0];
+            end
+            4'd7: begin                                   // push (stalls if the RX FIFO is full)
+                if (rxf_full) done = 1'b0;
+                else begin
+                    push_rx   = 1'b1;
+                    isr_o     = 32'd0;
+                    isr_cnt_o = 6'd0;
+                end
+            end
+            default: begin                                // illegal opcode: stop the thread
+                done = 1'b0;
+                halt = 1'b1;
+            end
+        endcase
+
+        if (!done) begin
+            pins_o = pins_s;
+            dirs_o = dirs;
+        end
+    end
+endmodule
