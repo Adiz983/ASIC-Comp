@@ -2,7 +2,7 @@
 """Assembler + reference model for the barrel-processor ISA v0 (see design/isa.md).
 
   python3 tools/pbsim.py prog.asm   -> prints one 32-bit hex word per line
-  python3 tools/pbsim.py            -> runs the self-checks (UART TX/RX, SPI)
+  python3 tools/pbsim.py            -> runs the self-checks (UART TX/RX, SPI, I2C)
 """
 import os
 import re
@@ -92,10 +92,12 @@ def check_schedule(sched):
                 f"thread {a} scheduled twice within 4 slots"
 
 
-def run(words, threads, sched, cycles, pins_in=lambda t, pins: 0):
+def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
     """One slot per cycle. threads: list of dicts overriding the defaults below
-    (txf = words queued by the host). pins_in(t, out_pins) -> 16-bit input
-    vector. Returns (waveform [(cycle, out_pins)] on change, thread states)."""
+    (txf = words queued by the host). pins_in(t, out_pins, dirs) is called once
+    per cycle, in order, and returns the 16-bit input vector (so it may keep
+    state, e.g. an I2C slave). Returns (waveform [(cycle, out_pins)] on change,
+    thread states)."""
     check_schedule(sched)
     prog = (words + [HALT_WORD] * PROG_WORDS)[:PROG_WORDS]
     dflt = dict(pc=0, div=1, set_base=0, out_base=0, side_base=0, in_base=0,
@@ -105,6 +107,7 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins: 0):
     pins = dirs = 0
     wave = [(0, 0)]
     for t in range(cycles):
+        inp = pins_in(t, pins, dirs)
         i = sched[t % len(sched)]
         if i is None or th[i].halted:
             continue
@@ -133,11 +136,11 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins: 0):
                 else:
                     h.y = (v - 1) & 0xFFFF
             else:
-                take = bool((pins_in(t, pins) >> p) & 1) == (c == 3)
+                take = bool((inp >> p) & 1) == (c == 3)
             if take:
                 nxt = opr & 511
         elif op == 1:  # wait
-            done = ((pins_in(t, pins) >> (opr & 15)) & 1) == ((opr >> 4) & 1)
+            done = ((inp >> (opr & 15)) & 1) == ((opr >> 4) & 1)
         elif op == 2:  # set
             d, imm = opr >> 13, opr & 255
             if d == 0:
@@ -175,7 +178,7 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins: 0):
             h.halted, done = True, False
         elif op == 6:  # in
             d, n = opr >> 13, opr & 63
-            bits = [pins_in(t, pins) >> h.in_base, h.x, h.y, 0][d] & ((1 << n) - 1)
+            bits = [inp >> h.in_base, h.x, h.y, 0][d] & ((1 << n) - 1)
             if h.msb:
                 h.isr = ((h.isr << n) | bits) & 0xFFFFFFFF
             else:
@@ -219,7 +222,7 @@ def test_uart_tx():
 def test_uart_rx():
     sent, start = [0x5A, 0xC3], 1003  # back to back; start not on a slot boundary
 
-    def line(t, pins):
+    def line(t, pins, dirs):
         n = (t - start) / BAUD_CYCLES
         if n < 0 or n >= 10 * len(sent):
             return 1
@@ -243,10 +246,82 @@ def test_spi():
     assert at(wave, 2999) & 4, "CS_N not back high"
     # mode 0 slave: bit 0 is valid once CS_N falls, then MISO shifts on every falling SCK edge
     falls = [cur[0] for prev, cur in zip(wave, wave[1:]) if prev[1] & 2 and not cur[1] & 2]
-    miso = lambda t, pins: (rx >> (7 - k)) & 1 if (k := sum(e < t for e in falls)) < 8 else 0
+    miso = lambda t, pins, dirs: (rx >> (7 - k)) & 1 if (k := sum(e < t for e in falls)) < 8 else 0
     _, th = run(words, [cfg], SCHED, 3000, miso)
     assert th[0].rxf == [rx], f"spi rx got {[hex(b) for b in th[0].rxf]}"
     return f"spi sent {tx:#04x}, got {th[0].rxf[0]:#04x}"
+
+
+class I2CSlave:
+    """Open-drain bus: SDA = pin 0, SCL = pin 1 (od = pins that are open-drain).
+    ACKs its address, stores data bytes, can stretch SCL after the address ACK."""
+
+    def __init__(self, addr, od=3, stretch=0):
+        self.addr, self.od, self.stretch = addr, od, stretch
+        self.sda = self.scl = 1  # bus levels in the previous cycle
+        self.drive_sda = self.drive_scl = 1  # 0 = the slave pulls the line low
+        self.hold = self.bits = self.byte = 0
+        self.mode, self.first, self.ack = "idle", True, False
+        self.rx, self.edges, self.starts, self.stops = [], [], [], []
+
+    def __call__(self, t, pins, dirs):
+        low = dirs & ~pins & self.od  # lines the master pulls low
+        sda = (0 if low & 1 else 1) & self.drive_sda
+        scl = (0 if low & 2 else 1) & self.drive_scl
+        rise, fall = scl > self.scl, scl < self.scl
+        if rise or fall:
+            self.edges.append((t, scl))
+        if sda < self.sda and scl and self.scl:  # SDA falls while SCL is high
+            self.mode, self.bits, self.byte, self.first = "rx", 0, 0, True
+            self.starts.append(t)
+        elif sda > self.sda and scl and self.scl:  # SDA rises while SCL is high
+            self.mode = "idle"
+            self.stops.append(t)
+        elif rise and self.mode == "rx" and self.bits < 8:
+            self.byte, self.bits = (self.byte << 1) | sda, self.bits + 1
+        elif fall and self.mode == "rx" and self.bits == 8:  # 9th clock: ACK slot
+            self.ack = not self.first or ((self.byte >> 1) == self.addr and not self.byte & 1)
+            if not self.first:
+                self.rx.append(self.byte)
+            self.drive_sda = 0 if self.ack else 1
+            if self.first and self.ack and self.stretch:
+                self.drive_scl, self.hold = 0, self.stretch
+            self.mode = "ack"
+        elif fall and self.mode == "ack":
+            self.drive_sda = 1
+            self.mode, self.bits, self.byte, self.first = ("rx", 0, 0, False) if self.ack else ("idle", 0, 0, True)
+        if self.hold:
+            self.hold -= 1
+            self.drive_scl = 0 if self.hold else 1
+        self.sda, self.scl = sda, scl
+        return sda | scl << 1
+
+
+def test_i2c():
+    addr, data, stretch = 0x3A, 0x5A, 600
+    cfg = dict(txf=[addr << 1, data], msb=True, word_bits=8, side_base=1)
+    words = load("i2c_master_write.asm")
+    sl = I2CSlave(addr, stretch=stretch)
+    _, th = run(words, [cfg], SCHED, 12000, sl)
+    assert sl.rx == [data], f"slave got {[hex(b) for b in sl.rx]}"
+    assert th[0].rxf == [0, 0], f"host saw acks {th[0].rxf}"
+    assert len(sl.starts) == 1 and len(sl.stops) == 1, "need exactly one START and one STOP"
+    lows = [b[0] - a[0] for a, b in zip(sl.edges, sl.edges[1:]) if a[1] == 0]
+    highs = [b[0] - a[0] for a, b in zip(sl.edges, sl.edges[1:]) if a[1] == 1]
+    # 25 MHz: 4.7 us = 118 cycles, 4.0 us = 100 cycles (standard mode, 100 kHz)
+    assert min(lows) >= 118 and min(highs) >= 100, f"SCL low {min(lows)}, high {min(highs)} cycles"
+    assert max(lows) >= stretch, "the slave's clock stretch never showed on the bus"
+    first_fall = next(t for t, v in sl.edges if v == 0 and t > sl.starts[0])
+    last_rise = max(t for t, v in sl.edges if v == 1 and t < sl.stops[0])
+    assert first_fall - sl.starts[0] >= 100, "START hold under 4 us"
+    assert sl.stops[0] - last_rise >= 100, "STOP setup under 4 us"
+    wrong = I2CSlave(0x11)  # nobody home at that address: NACK, then STOP
+    _, th2 = run(words, [cfg], SCHED, 12000, wrong)
+    # The data word is still queued after the abort, so it starts a second
+    # transaction (address 0x2d, also NACKed). The host must flush the TX FIFO
+    # after a NACK; see design/isa.md.
+    assert th2[0].rxf == [1, 1] and wrong.rx == [] and len(wrong.stops) == 2, f"nack case {th2[0].rxf}"
+    return f"i2c wrote {sl.rx[0]:#04x} through a {stretch}-cycle stretch, acks {th[0].rxf}; wrong address -> NACK"
 
 
 def selftest():
@@ -263,7 +338,7 @@ def selftest():
         pass
     else:
         raise AssertionError("schedule rule not enforced")
-    for t in (test_uart_tx, test_uart_rx, test_spi):
+    for t in (test_uart_tx, test_uart_rx, test_spi, test_i2c):
         print("OK:", t())
     print("selftest passed")
 

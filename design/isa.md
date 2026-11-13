@@ -50,6 +50,18 @@ Opcodes 8 to 15 are reserved and illegal.
 direction for `in`/`out`), `word_bits` (OSR width for `pull`, default 32),
 TX FIFO contents. `x`, `y`, the OSR and the ISR start at 0.
 
+## Global (host-written) registers
+
+- **Slot table:** which thread issues in each cycle (see the execution model).
+- **`od` (open-drain mask, 16 bits):** for a pin with its `od` bit set, writing
+  0 pulls the line low and writing 1 releases it (the pad output enable follows
+  `dir & ~out`), so I2C needs no direction juggling. Pins with the bit clear are
+  push-pull. The model does not drive pads; a testbench resolves the bus (see
+  `I2CSlave` in `tools/pbsim.py`).
+- **FIFO flush:** the host clears a thread's TX/RX FIFOs. After a NACK the
+  I2C program stops, but words still queued would start a new transaction, so
+  the host flushes the TX FIFO when it sees a NACK.
+
 ## Assembler syntax
 
 ```
@@ -61,7 +73,7 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 
 ## Not in v0 yet (planned, in this order)
 
-1. I2C example (open-drain by toggling pindirs, clock stretching with `wait`)
+1. I2C read (master receives, drives ACK/NACK) and repeated START
 2. `mov` and ALU operations
 3. IRQ flags for thread-to-thread signalling
 4. CRC unit with a programmable polynomial, NRZI, bit-stuffing (low-speed USB)
@@ -76,6 +88,7 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 | `uart_tx.asm` | decoded like a 115200-baud receiver at the nominal bit time |
 | `uart_rx.asm` | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
 | `spi_master.asm` | mode 0 slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
+| `i2c_master_write.asm` | open-drain slave model that ACKs its address and stretches SCL for 600 cycles; checks the data byte, ACK bits, one START and one STOP, SCL low >= 4.7 us, SCL high >= 4.0 us, START hold and STOP setup >= 4.0 us at 25 MHz; a wrong address gets a NACK |
 
 ## Open items
 
