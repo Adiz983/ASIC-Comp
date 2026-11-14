@@ -93,6 +93,38 @@ Per-thread registers and FIFOs use `thread_sel`. The program is written through
 the `prog_*` port while run = 0. FIFOs are 4 words deep; unlike the model,
 `push` stalls when the RX FIFO is full.
 
+## Chip pins and host interface (`src/project.v`, `src/pb_host.v`)
+
+| Chip pin | Use |
+|----------|-----|
+| `ui[0]`, `ui[1]`, `ui[2]` | host SPI: SCK, MOSI, CS_N |
+| `uo[7]` | host SPI: MISO |
+| `uio[0..7]` | protocol pins 0 to 7: outputs, inputs, and direction (`pindirs`, open-drain via `od`) |
+| `uo[0..6]` | protocol output pins 8 to 14 |
+| `ui[3..7]` | protocol input pins 8 to 12 |
+
+Protocol output pin `n` is `uio[n]` (n < 8) or `uo[n-8]`; protocol input pin `n`
+is `uio[n]` (n < 8) or `ui[n-5]` (8 <= n < 13). Pins 8 to 14 drive their output
+regardless of `pindirs`. Output pin 15 and input pins 13 to 15 do not exist.
+A protocol that needs separate input and output wires puts the input on pins 8
+to 12 (for example SPI MISO: `in_base = 8`) and uses pins 0 to 7 for outputs.
+
+Host SPI: mode 0, MSB first, SCK at most clk / 16. Every frame is 56 clocks
+with CS_N low: 16 command bits, 8 dummy clocks, 32 data bits.
+
+| Command bits | Meaning |
+|--------------|---------|
+| `[15]` | 1 = write, 0 = read |
+| `[14:12]` | space: 0 config register, 1 program memory, 2 TX FIFO, 3 RX FIFO, 4 status, 5 ID |
+| `[8:0]` | program word address (space 1) |
+| `[7:4]` | config register address (space 0) |
+| `[2:0]` | thread (all spaces) |
+
+A write takes effect after the 56th clock. Reads return data in the last 32
+clocks; reading the RX FIFO pops it after the 56th clock. Status read: bit 0 =
+TX FIFO full, bit 1 = RX FIFO empty, for the selected thread. ID read:
+`0x50424D31`.
+
 ## Assembler syntax
 
 ```
@@ -100,7 +132,9 @@ label:
     mnemonic operands [delay] side value   ; comment
 ```
 
-Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
+Numbers accept decimal or `0x` hex. `assemble(src, origin)` and
+`python3 tools/pbsim.py prog.asm origin` place a program at a word address, so
+several programs share the instruction memory. See `programs/uart_tx.asm`.
 
 ## Not in v0 yet (planned, in this order)
 
@@ -125,8 +159,7 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 ## Open items
 
 - The model treats the 16 output pins and 16 input pins as separate abstract
-  vectors. The mapping onto `ui`/`uo`/`uio` (and the 4 host-port pins) is
-  decided in the RTL step.
+  vectors; the chip maps them onto its pins as described above.
 - Real pin timing adds a fixed pipeline latency to every edge. The RTL step
   measures it and this file records it.
 - The model does not yet insert bubbles when the slot table breaks the

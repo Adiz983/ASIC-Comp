@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assembler + reference model for the barrel-processor ISA v0 (see design/isa.md).
 
-  python3 tools/pbsim.py prog.asm   -> prints one 32-bit hex word per line
+  python3 tools/pbsim.py prog.asm [origin] -> prints one 32-bit hex word per line
   python3 tools/pbsim.py            -> runs the self-checks (UART TX/RX, SPI, I2C)
 """
 import os
@@ -26,13 +26,13 @@ def num(s, lo, hi, what):
     return v
 
 
-def assemble(src):
+def assemble(src, origin=0):
     lines, labels = [], {}
     for n, raw in enumerate(src.splitlines(), 1):
         s = raw.split(";")[0].strip()
         m = re.match(r"(\w+):\s*(.*)", s)
         if m:
-            labels[m[1]] = len(lines)
+            labels[m[1]] = origin + len(lines)
             s = m[2]
         if s:
             lines.append((n, s))
@@ -42,8 +42,8 @@ def assemble(src):
             words.append(encode(s, labels))
         except (ValueError, KeyError) as e:
             raise ValueError(f"line {n} '{s}': {e!r}") from None
-    if len(words) > PROG_WORDS:
-        raise ValueError(f"program has {len(words)} words, max {PROG_WORDS}")
+    if origin + len(words) > PROG_WORDS:
+        raise ValueError(f"program ends at word {origin + len(words)}, max {PROG_WORDS}")
     return words
 
 
@@ -92,11 +92,12 @@ def check_schedule(sched):
                 f"thread {a} scheduled twice within 4 slots"
 
 
-def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
+def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=None):
     """One slot per cycle. threads: list of dicts overriding the defaults below
     (txf = words queued by the host). pins_in(t, out_pins, dirs) is called once
     per cycle, in order, and returns the 16-bit input vector (so it may keep
-    state, e.g. an I2C slave). Returns (waveform [(cycle, out_pins)] on change,
+    state, e.g. an I2C slave). If dwave is a list starting with (0, 0), changes
+    of the pin-direction vector are appended to it. Returns (waveform [(cycle, out_pins)] on change,
     thread states)."""
     check_schedule(sched)
     prog = (words + [HALT_WORD] * PROG_WORDS)[:PROG_WORDS]
@@ -194,6 +195,8 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
             h.pc, h.delay = nxt, delay
         if pins != wave[-1][1]:
             wave.append((t, pins))
+        if dwave is not None and dirs != dwave[-1][1]:
+            dwave.append((t, dirs))
     return wave, th
 
 
@@ -201,8 +204,8 @@ def at(wave, t):
     return [p for c, p in wave if c <= t][-1]
 
 
-def load(name):
-    return assemble(open(os.path.join(HERE, "..", "programs", name)).read())
+def load(name, origin=0):
+    return assemble(open(os.path.join(HERE, "..", "programs", name)).read(), origin)
 
 
 SCHED = [0, None, None, None]
@@ -368,7 +371,7 @@ def selftest():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        for w in assemble(open(sys.argv[1]).read()):
+        for w in assemble(open(sys.argv[1]).read(), int(sys.argv[2], 0) if len(sys.argv) > 2 else 0):
             print(f"{w:08x}")
     else:
         selftest()

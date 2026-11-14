@@ -1,23 +1,16 @@
 /*
- * Copyright (c) 2026 Tiny Tapeout B.V.
- * SPDX-License-Identifier: Apache-2.0
+ * Barrel-threaded protocol emulator: 8 threads, one pipeline, one 512 x 32 SRAM
+ * macro for instructions, an SPI slave to program it. See design/isa.md.
+ *
+ * Pin map
+ *   ui[0..2]  host SCK, MOSI, CS_N          uo[7]  host MISO
+ *   uio[0..7] protocol pins 0..7 (bidirectional, per-pin open-drain mask)
+ *   uo[0..6]  protocol output pins 8..14    ui[3..7] protocol input pins 8..12
+ * Protocol pin n of the ISA means: output n = uio[n] (n < 8) or uo[n-8],
+ * input n = uio[n] (n < 8) or ui[n-5] (8 <= n < 13).
  */
 
 `default_nettype none
-
-// Minimal demo of the IHP RM_IHPSG13_1P_512x32_c2_bm_bist SRAM macro on IHP SG13CMOS5L.
-//
-// One command per clock cycle, sampled on the rising edge of clk:
-//   ui_in[7:6] = 2'b00: read       - the SRAM reads the word at the address register
-//                2'b01: address    - address register <= uio_in
-//                2'b10: write low  - low byte of the addressed word <= uio_in
-//                2'b11: write high - high byte of the addressed word <= uio_in
-//   ui_in[0]   = byte select for uo_out (0: low byte, 1: high byte)
-//
-// The inputs are registered, so a command reaches the SRAM one clock edge after
-// it is sampled. uo_out shows the selected byte of the last word the SRAM read,
-// and writes don't change it. After a set address command, the word is on uo_out
-// after the third rising edge of clk, counting the one that samples the command.
 
 module tt_um_adiz983 (
     input  wire [7:0] ui_in,    // Dedicated inputs
@@ -29,53 +22,59 @@ module tt_um_adiz983 (
     input  wire       clk,      // clock
     input  wire       rst_n     // reset_n - low to reset
 );
+    localparam NT  = 8;         // threads (at most 8)
+    localparam FAW = 2;         // FIFO depth = 2**FAW words
 
-  // Register the inputs, so that every SRAM input comes from a flip-flop:
-  reg  [1:0]  cmd_q;
-  reg  [7:0]  data_q;
-  reg         men_q;
+    // host interface
+    wire        miso;
+    wire [2:0]  thread_sel;
+    wire        cfg_we, prog_we, txf_push, rxf_pop, txf_full, rxf_empty;
+    wire [3:0]  cfg_addr;
+    wire [8:0]  prog_addr;
+    wire [31:0] wdata, rxf_dout;
 
-  reg  [7:0]  addr;
-  wire        write = cmd_q[1];
-  wire [31:0] dout;
+    pb_host u_host (
+        .clk(clk), .rst_n(rst_n),
+        .sck(ui_in[0]), .mosi(ui_in[1]), .cs_n(ui_in[2]), .miso(miso),
+        .thread_sel(thread_sel), .cfg_we(cfg_we), .cfg_addr(cfg_addr),
+        .prog_we(prog_we), .prog_addr(prog_addr), .txf_push(txf_push),
+        .rxf_pop(rxf_pop), .wdata(wdata),
+        .txf_full(txf_full), .rxf_dout(rxf_dout), .rxf_empty(rxf_empty)
+    );
 
-  always @(posedge clk) begin
-    men_q  <= rst_n;
-    cmd_q  <= rst_n ? ui_in[7:6] : 2'b00;
-    data_q <= uio_in;
-    if (!rst_n) begin
-      addr <= 8'd0;
-    end else if (cmd_q == 2'b01) begin
-      addr <= data_q;
-    end
-  end
+    // core and instruction memory
+    wire [15:0] pins_out, dirs_out, od_out;
+    wire [15:0] pins_in = {3'b000, ui_in[7:3], uio_in};
+    wire        sram_men, sram_wen, sram_ren;
+    wire [8:0]  sram_addr;
+    wire [31:0] sram_din, sram_bm, sram_dout;
 
-  // The instance name ("sram") is referenced by MACROS and PDN_MACRO_CONNECTIONS in src/config.json
-  RM_IHPSG13_1P_512x32_c2_bm_bist sram (
-      .A_CLK      (clk),
-      .A_MEN      (men_q),
-      .A_WEN      (write),
-      .A_REN      (~write),
-      .A_ADDR     ({1'b0, addr}),
-      .A_DIN      ({4{data_q}}),
-      .A_DLY      (1'b1),               // must be tied high (see the macro datasheet)
-      .A_DOUT     (dout),
-      .A_BM       (cmd_q[0] ? 32'h0000FF00 : 32'h000000FF),
-      .A_BIST_CLK (1'b0),
-      .A_BIST_EN  (1'b0),
-      .A_BIST_MEN (1'b0),
-      .A_BIST_WEN (1'b0),
-      .A_BIST_REN (1'b0),
-      .A_BIST_ADDR(9'd0),
-      .A_BIST_DIN (32'd0),
-      .A_BIST_BM  (32'd0)
-  );
+    pb_core #(.NT(NT), .FAW(FAW)) u_core (
+        .clk(clk), .rst_n(rst_n),
+        .prog_we(prog_we), .prog_addr(prog_addr), .prog_data(wdata),
+        .thread_sel(thread_sel), .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_data(wdata),
+        .txf_push(txf_push), .txf_din(wdata), .txf_full(txf_full),
+        .rxf_pop(rxf_pop), .rxf_dout(rxf_dout), .rxf_empty(rxf_empty),
+        .pins_in(pins_in), .pins_out(pins_out), .dirs_out(dirs_out), .od_out(od_out),
+        .sram_men(sram_men), .sram_wen(sram_wen), .sram_ren(sram_ren),
+        .sram_addr(sram_addr), .sram_din(sram_din), .sram_bm(sram_bm),
+        .sram_dout(sram_dout)
+    );
 
-  assign uo_out  = ui_in[0] ? dout[15:8] : dout[7:0];
-  assign uio_out = 0;
-  assign uio_oe  = 0;
+    // The instance name ("sram") is referenced by MACROS and PDN_MACRO_CONNECTIONS in src/config.json
+    RM_IHPSG13_1P_512x32_c2_bm_bist sram (
+        .A_CLK(clk), .A_MEN(sram_men), .A_WEN(sram_wen), .A_REN(sram_ren),
+        .A_ADDR(sram_addr), .A_DIN(sram_din), .A_DLY(1'b1), .A_DOUT(sram_dout),
+        .A_BM(sram_bm),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+        .A_BIST_REN(1'b0), .A_BIST_ADDR(9'd0), .A_BIST_DIN(32'd0), .A_BIST_BM(32'd0)
+    );
 
-  // List all unused inputs to prevent warnings
-  wire _unused = &{ena, ui_in[5:1], 1'b0};
+    // pads: uio[n] drives low when open-drain and the thread wrote 0
+    assign uio_out = pins_out[7:0];
+    assign uio_oe  = (od_out[7:0] & dirs_out[7:0] & ~pins_out[7:0]) |
+                     (~od_out[7:0] & dirs_out[7:0]);
+    assign uo_out  = {miso, pins_out[14:8]};
 
+    wire _unused = &{ena, pins_out[15], dirs_out[15:8], od_out[15:8], 1'b0};
 endmodule

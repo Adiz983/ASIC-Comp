@@ -1,105 +1,97 @@
-# SPDX-FileCopyrightText: © 2026 Tiny Tapeout B.V.
-# SPDX-License-Identifier: Apache-2.0
-
-import random
+"""Chip-level test through the real pins: program the chip over SPI, run a UART
+transmitter on thread 0 and a UART receiver on thread 1 (both on protocol pin 0,
+so the receiver hears the transmitter), then read the received byte back over SPI.
+Runs on RTL and on the gate-level netlist (GATES=yes)."""
+import os
+import sys
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge
 
-CMD_READ = 0b00
-CMD_ADDR = 0b01
-CMD_WRITE_LO = 0b10
-CMD_WRITE_HI = 0b11
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import pbsim  # noqa: E402
+
+HALF = 8          # clocks per SCK half period: SCK = clk / 16, the host interface limit
+CS_HIGH = 0b100   # ui[2] = CS_N, ui[1] = MOSI, ui[0] = SCK
 
 
-async def start(dut):
-    # 10 us clock period (100 kHz)
-    cocotb.start_soon(Clock(dut.clk, 10, unit="us").start())
-    dut.ena.value = 1
+async def spi_xfer(dut, cmd, data=0):
+    """One 56-clock frame (16 command, 8 dummy, 32 data bits). Returns the 32 bits read."""
+    bits = ([(cmd >> (15 - i)) & 1 for i in range(16)] + [0] * 8
+            + [(data >> (31 - i)) & 1 for i in range(32)])
     dut.ui_in.value = 0
-    dut.uio_in.value = 0
+    await ClockCycles(dut.clk, HALF)
+    rx = 0
+    for b in bits:
+        dut.ui_in.value = b << 1
+        await ClockCycles(dut.clk, HALF)
+        rx = (rx << 1) | ((int(dut.uo_out.value) >> 7) & 1)   # MISO, sampled before SCK rises
+        dut.ui_in.value = 1 | (b << 1)
+        await ClockCycles(dut.clk, HALF)
+    dut.ui_in.value = 0
+    await ClockCycles(dut.clk, HALF)
+    dut.ui_in.value = CS_HIGH
+    await ClockCycles(dut.clk, 2 * HALF)
+    return rx & 0xFFFFFFFF
+
+
+async def cfg_write(dut, addr, data, thread=0):
+    await spi_xfer(dut, 0x8000 | (addr << 4) | thread, data)
+
+
+async def pads(dut, trace):
+    """Emulate the board: uio pins idle high (pull-ups), driven pins read back."""
+    while True:
+        await RisingEdge(dut.clk)
+        try:
+            oe, out = int(dut.uio_oe.value), int(dut.uio_out.value)
+        except ValueError:      # X before reset
+            continue
+        pad = (out & oe) | (0xFF & ~oe)
+        dut.uio_in.value = pad
+        trace.append(pad & 1)
+
+
+@cocotb.test()
+async def uart_loopback_through_spi(dut):
+    tx = pbsim.load("uart_tx.asm")
+    rx = pbsim.load("uart_rx.asm", origin=len(tx))
+
+    cocotb.start_soon(Clock(dut.clk, 40, unit="ns").start())
+    dut.ena.value = 1
+    dut.ui_in.value = CS_HIGH
+    dut.uio_in.value = 0xFF
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
-    await ClockCycles(dut.clk, 1)
+    await ClockCycles(dut.clk, 5)
+    trace = []
+    cocotb.start_soon(pads(dut, trace))
 
+    assert await spi_xfer(dut, 5 << 12) == 0x50424D31, "ID register"
 
-async def command(dut, cmd, value=0, byte_sel=0):
-    dut.ui_in.value = (cmd << 6) | byte_sel
-    dut.uio_in.value = value
-    await ClockCycles(dut.clk, 1)
+    for addr, word in enumerate(tx + rx):                         # program memory
+        await spi_xfer(dut, 0x8000 | (1 << 12) | addr, word)
+    for index in (0, 4, 8, 12):                                   # slot table: thread 0
+        await cfg_write(dut, 2, (index << 4) | 0)
+    for index in (1, 5, 9, 13):                                   # slot table: thread 1
+        await cfg_write(dut, 2, (index << 4) | 1)
+    await cfg_write(dut, 8, len(tx), thread=1)                    # thread 1 starts at the receiver
+    await spi_xfer(dut, 0x8000 | (2 << 12) | 0, 0xA5)             # TX FIFO, thread 0
+    await cfg_write(dut, 0, 1)                                    # run
 
+    began = len(trace)
+    await ClockCycles(dut.clk, 3600)
 
-async def write_word(dut, addr, word):
-    await command(dut, CMD_ADDR, addr)
-    await command(dut, CMD_WRITE_LO, word & 0xFF)
-    await command(dut, CMD_WRITE_HI, word >> 8)
+    # the transmitter on the pad: 8N1, 216 clocks per bit
+    line = trace[began:]
+    s = next(i for i in range(1, len(line)) if line[i - 1] and not line[i])
+    bits = [line[int(s + (k + 0.5) * 216)] for k in range(10)]
+    sent = sum(bits[1 + i] << i for i in range(8))
+    assert bits[0] == 0 and bits[9] == 1 and sent == 0xA5, f"TX frame {bits}"
 
-
-async def read_word(dut, addr):
-    await command(dut, CMD_ADDR, addr)
-    # The word is on uo_out after the third rising edge of clk, counting the one
-    # that samples the set address command (see project.v). cocotb sees the values
-    # from before the edge it just awaited, so wait for one edge more.
-    for _ in range(3):
-        await command(dut, CMD_READ)
-    lo = dut.uo_out.value.to_unsigned()
-    await command(dut, CMD_READ, byte_sel=1)
-    hi = dut.uo_out.value.to_unsigned()
-    return (hi << 8) | lo
-
-
-@cocotb.test()
-async def test_all_addresses(dut):
-    await start(dut)
-    # A unique word per address, so that a stuck or swapped address bit shows
-    random.seed(1)
-    words = random.sample(range(0x10000), 256)
-    for addr, word in enumerate(words):
-        await write_word(dut, addr, word)
-    for addr, word in enumerate(words):
-        got = await read_word(dut, addr)
-        assert got == word, f"address {addr:#04x}: read {got:#06x}, expected {word:#06x}"
-
-
-@cocotb.test()
-async def test_byte_writes(dut):
-    await start(dut)
-    await write_word(dut, 0x55, 0xABCD)
-    await command(dut, CMD_ADDR, 0x55)
-    await command(dut, CMD_WRITE_HI, 0x12)
-    assert await read_word(dut, 0x55) == 0x12CD
-    await command(dut, CMD_ADDR, 0x55)
-    await command(dut, CMD_WRITE_LO, 0x34)
-    assert await read_word(dut, 0x55) == 0x1234
-
-
-@cocotb.test()
-async def test_output_holds_during_write(dut):
-    await start(dut)
-    await write_word(dut, 0x55, 0x1234)
-    assert await read_word(dut, 0x55) == 0x1234
-    await write_word(dut, 0xAA, 0x5678)
-    # The write commands reach the SRAM one clock edge after they are sampled:
-    # check uo_out once both writes have been done, before the next read
-    for _ in range(2):
-        await command(dut, CMD_READ)
-    assert dut.uo_out.value.to_unsigned() == 0x34
-    assert await read_word(dut, 0xAA) == 0x5678
-
-
-@cocotb.test()
-async def test_writes_ignored_during_reset(dut):
-    await start(dut)
-    await write_word(dut, 0x00, 0x0123)
-    await write_word(dut, 0xAA, 0x5678)
-    await command(dut, CMD_ADDR, 0xAA)
-    dut.rst_n.value = 0
-    await command(dut, CMD_WRITE_LO, 0xFF)
-    await command(dut, CMD_WRITE_HI, 0xFF)
-    dut.rst_n.value = 1
-    await command(dut, CMD_READ)
-    assert await read_word(dut, 0xAA) == 0x5678
-    # The address register resets to 0, so an ungated write would land there
-    assert await read_word(dut, 0x00) == 0x0123
+    # the receiver, read back over SPI
+    assert not (await spi_xfer(dut, (4 << 12) | 1)) & 2, "RX FIFO empty"
+    assert await spi_xfer(dut, (3 << 12) | 1) == 0xA5, "received byte"
+    assert (await spi_xfer(dut, (4 << 12) | 1)) & 2, "RX FIFO not empty after the pop"

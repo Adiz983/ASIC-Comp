@@ -1,6 +1,6 @@
-# Core-level test: RTL (pb_core) against the Python model.
-#   source ../.venv/bin/activate   (or the venv at the repo root)
-#   make -B -f Makefile.core
+# Core-level tests: RTL (pb_core) against the Python model.
+#   cd test && make -B -f Makefile.core
+#   PB_RANDOM_CASES=200 make -B -f Makefile.core      (longer random run)
 SIM ?= icarus
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
@@ -14,6 +14,6 @@ COMPILE_ARGS += -DFUNCTIONAL -DSIM
 FST ?= -fst
 
 TOPLEVEL = tb_core
-COCOTB_TEST_MODULES = test_core
+COCOTB_TEST_MODULES = test_core,test_random
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
