@@ -3,7 +3,7 @@ project:
   title:        "Barrel-Threaded Protocol Emulator"
   author:       "Adiz Fazilov, Jason Evans"
   discord:      ""
-  description:  "4-thread barrel-processor protocol emulator for bit-banging UART, SPI, I2C and more"
+  description:  "8-thread barrel processor with a slot table, per-thread dividers and pin windows, and an SPI host port; bit-bangs UART, SPI, I2C and more"
   language:     "Verilog"
   clock_hz:     25000000
 
@@ -13,6 +13,10 @@ project:
 
   source_files:
     - "project.v"
+    - "pb_core.v"
+    - "pb_exec.v"
+    - "pb_fifo.v"
+    - "pb_host.v"
     - "sram_bb.v"
 
 pinout:
@@ -20,31 +24,31 @@ pinout:
   ui[0]: "HOST_SCK"
   ui[1]: "HOST_MOSI"
   ui[2]: "HOST_CS_N"
-  ui[3]: "IN0"
-  ui[4]: "IN1"
-  ui[5]: "IN2"
-  ui[6]: "IN3"
-  ui[7]: "IN4"
+  ui[3]: "P8_IN"
+  ui[4]: "P9_IN"
+  ui[5]: "P10_IN"
+  ui[6]: "P11_IN"
+  ui[7]: "P12_IN"
 
   # Outputs
-  uo[0]: "OUT0"
-  uo[1]: "OUT1"
-  uo[2]: "OUT2"
-  uo[3]: "OUT3"
-  uo[4]: "OUT4"
-  uo[5]: "OUT5"
-  uo[6]: "OUT6"
+  uo[0]: "P8_OUT"
+  uo[1]: "P9_OUT"
+  uo[2]: "P10_OUT"
+  uo[3]: "P11_OUT"
+  uo[4]: "P12_OUT"
+  uo[5]: "P13_OUT"
+  uo[6]: "P14_OUT"
   uo[7]: "HOST_MISO"
 
   # Bidirectional pins
-  uio[0]: "GPIO0"
-  uio[1]: "GPIO1"
-  uio[2]: "GPIO2"
-  uio[3]: "GPIO3"
-  uio[4]: "GPIO4"
-  uio[5]: "GPIO5"
-  uio[6]: "GPIO6"
-  uio[7]: "GPIO7"
+  uio[0]: "P0"
+  uio[1]: "P1"
+  uio[2]: "P2"
+  uio[3]: "P3"
+  uio[4]: "P4"
+  uio[5]: "P5"
+  uio[6]: "P6"
+  uio[7]: "P7"
 
 # Do not change!
 yaml_version: 6
