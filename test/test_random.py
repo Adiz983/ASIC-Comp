@@ -24,7 +24,7 @@ async def random_programs_match_model(dut):
         c = pbrand.case(seed)
         const = c["pins_in"]
         dwave = [(0, 0)]
-        wave, _ = pbsim.run(c["words"], c["threads"], c["sched"], CYCLES,
+        wave, _ = pbsim.run(c["words"], c["threads"], c["sched"], CYCLES + 20,
                             lambda t, p, d, v=const: v, dwave=dwave)
 
         await reset(dut)
@@ -34,10 +34,10 @@ async def random_programs_match_model(dut):
             await configure_thread(dut, thread, t)
         await set_slots(dut, c["sched"])
         await cfg(dut, CTRL, 1)
-        pins, dirs = await record(dut, CYCLES + 20)
+        pins, dirs = await record(dut, CYCLES)
         try:
-            k1 = compare(pins, wave, "pins")
-            k2 = compare(dirs, dwave, "dirs")
+            k1 = compare(pins, wave, CYCLES, "pins")
+            k2 = compare(dirs, dwave, CYCLES, "dirs")
             assert k1 is None or k2 is None or k1 == k2, f"pins offset {k1} but dirs offset {k2}"
         except AssertionError as e:
             raise AssertionError(f"seed {seed}: {e}") from None

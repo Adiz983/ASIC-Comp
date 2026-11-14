@@ -79,9 +79,8 @@ async def uart_loopback_through_spi(dut):
         await cfg_write(dut, 2, (index << 4) | 1)
     await cfg_write(dut, 8, len(tx), thread=1)                    # thread 1 starts at the receiver
     await spi_xfer(dut, 0x8000 | (2 << 12) | 0, 0xA5)             # TX FIFO, thread 0
+    began = len(trace)                                            # the start bit comes after this
     await cfg_write(dut, 0, 1)                                    # run
-
-    began = len(trace)
     await ClockCycles(dut.clk, 3600)
 
     # the transmitter on the pad: 8N1, 216 clocks per bit

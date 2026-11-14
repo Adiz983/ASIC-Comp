@@ -80,14 +80,20 @@ async def record(dut, cycles):
     return pins_ch, dirs_ch
 
 
-def compare(got, wave, what="pins"):
+def compare(got, wave, cycles, what="pins"):
     """The RTL has a fixed pipeline latency the model does not: require the same
-    values at the same spacing, shifted by one constant. Returns that constant."""
+    values at the same spacing, shifted by one constant k. The RTL was watched for
+    `cycles` cycles; the model ran longer, so only model events that land inside
+    that window (event cycle + k < cycles) are compared. Returns k."""
     exp = wave[1:]  # drop the model's initial (0, 0) entry
-    assert len(got) == len(exp), f"{what}: RTL has {len(got)} changes, model has {len(exp)}"
     if not got:
+        late = [e for e in exp if e[0] < cycles - 10]
+        assert not late, f"{what}: RTL never changed but the model did at cycle {late[0][0]}"
         return None
+    assert exp, f"{what}: RTL changed at cycle {got[0][0]} but the model never did"
     k = got[0][0] - exp[0][0]
+    exp = [e for e in exp if e[0] + k < cycles]
+    assert len(got) == len(exp), f"{what}: RTL has {len(got)} changes, model has {len(exp)} in the same window"
     for (gt, gv), (et, ev) in zip(got, exp):
         assert gv == ev and gt - et == k, \
             f"{what}: RTL cycle {gt} value {gv:#06x}; model cycle {et} value {ev:#06x}; expected offset {k}"

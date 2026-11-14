@@ -15,7 +15,7 @@ async def uart_tx_matches_model(dut):
     """One thread, one slot in four."""
     words = pbsim.load("uart_tx.asm")
     cycles = 3000
-    wave, _ = pbsim.run(words, [dict(txf=[0xA5])], pbsim.SCHED, cycles)
+    wave, _ = pbsim.run(words, [dict(txf=[0xA5])], pbsim.SCHED, cycles + 20)
 
     start_clock(dut)
     await reset(dut)
@@ -23,8 +23,8 @@ async def uart_tx_matches_model(dut):
     await set_slots(dut, [0, None, None, None] * 4)
     await push_tx(dut, 0xA5)
     await cfg(dut, CTRL, 1)
-    pins, _ = await record(dut, cycles + 20)
-    k = compare(pins, wave)
+    pins, _ = await record(dut, cycles)
+    k = compare(pins, wave, cycles)
     dut._log.info(f"{len(pins)} pin changes match the model, RTL lags it by {k} cycles")
 
 
@@ -37,7 +37,7 @@ async def three_uarts_match_model(dut):
     cfgs = [dict(set_count=1, txf=[0xA5]),
             dict(set_count=1, txf=[0x3C], set_base=1, out_base=1),
             dict(set_count=1, txf=[0x5A], set_base=2, out_base=2, div=2)]
-    wave, _ = pbsim.run(words, cfgs, sched, cycles)
+    wave, _ = pbsim.run(words, cfgs, sched, cycles + 20)
 
     start_clock(dut)
     await reset(dut)
@@ -46,6 +46,6 @@ async def three_uarts_match_model(dut):
         await configure_thread(dut, thread, c)
     await set_slots(dut, sched)
     await cfg(dut, CTRL, 1)
-    pins, _ = await record(dut, cycles + 20)
-    k = compare(pins, wave)
+    pins, _ = await record(dut, cycles)
+    k = compare(pins, wave, cycles)
     dut._log.info(f"3 concurrent UARTs: {len(pins)} pin changes match the model, offset {k} cycles")

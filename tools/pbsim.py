@@ -205,7 +205,8 @@ def at(wave, t):
 
 
 def load(name, origin=0):
-    return assemble(open(os.path.join(HERE, "..", "programs", name)).read(), origin)
+    with open(os.path.join(HERE, "..", "programs", name)) as f:
+        return assemble(f.read(), origin)
 
 
 SCHED = [0, None, None, None]
@@ -371,7 +372,9 @@ def selftest():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        for w in assemble(open(sys.argv[1]).read(), int(sys.argv[2], 0) if len(sys.argv) > 2 else 0):
+        with open(sys.argv[1]) as f:
+            src = f.read()
+        for w in assemble(src, int(sys.argv[2], 0) if len(sys.argv) > 2 else 0):
             print(f"{w:08x}")
     else:
         selftest()
