@@ -101,6 +101,7 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
     check_schedule(sched)
     prog = (words + [HALT_WORD] * PROG_WORDS)[:PROG_WORDS]
     dflt = dict(pc=0, div=1, set_base=0, out_base=0, side_base=0, in_base=0,
+                set_count=5, side_count=3,
                 msb=False, word_bits=32, x=0, y=0, osr=0, isr=0, isr_n=0,
                 delay=0, cnt=0, halted=False)
     th = [SimpleNamespace(**{**dflt, **c, "txf": list(c.get("txf", [])), "rxf": []}) for c in threads]
@@ -122,7 +123,7 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
         w = prog[h.pc]
         op, delay, opr = w >> 28, (w >> 20) & 0xFF, w & 0xFFFF
         if (w >> 19) & 1:  # side-set first; the instruction's own pin write wins
-            pins = put(pins, h.side_base, 3, (w >> 16) & 7)
+            pins = put(pins, h.side_base, h.side_count, (w >> 16) & 7)
         nxt, done = (h.pc + 1) % PROG_WORDS, True
         if op == 0:  # jmp
             c, p = (opr >> 9) & 7, (opr >> 12) & 15
@@ -144,9 +145,9 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
         elif op == 2:  # set
             d, imm = opr >> 13, opr & 255
             if d == 0:
-                pins = put(pins, h.set_base, 5, imm)
+                pins = put(pins, h.set_base, h.set_count, imm)
             elif d == 1:
-                dirs = put(dirs, h.set_base, 5, imm)
+                dirs = put(dirs, h.set_base, h.set_count, imm)
             elif d == 2:
                 h.x = imm
             else:
@@ -324,6 +325,28 @@ def test_i2c():
     return f"i2c wrote {sl.rx[0]:#04x} through a {stretch}-cycle stretch, acks {th[0].rxf}; wrong address -> NACK"
 
 
+def uart_frame(wave, pin, nominal):
+    """Decode one 8N1 frame on `pin` the way a receiver at `nominal` cycles/bit would."""
+    s = next(cur[0] for prev, cur in zip(wave, wave[1:]) if (prev[1] >> pin) & 1 and not (cur[1] >> pin) & 1)
+    bits = [(at(wave, int(s + (k + 0.5) * nominal)) >> pin) & 1 for k in range(10)]
+    assert bits[0] == 0 and bits[9] == 1, f"bad framing on pin {pin}: {bits}"
+    return sum(bits[1 + i] << i for i in range(8))
+
+
+def test_concurrent_uarts(set_count=1):
+    """Three threads run the same uart_tx.asm on pins 0, 1 and 2; thread 2 has
+    div = 2, so it sends at half the baud rate."""
+    base = dict(set_count=set_count)
+    cfgs = [dict(base, txf=[0xA5]),
+            dict(base, txf=[0x3C], set_base=1, out_base=1),
+            dict(base, txf=[0x5A], set_base=2, out_base=2, div=2)]
+    wave, _ = run(load("uart_tx.asm"), cfgs, [0, 1, 2, None] * 4, 6000)
+    got = [uart_frame(wave, 0, BAUD_CYCLES), uart_frame(wave, 1, BAUD_CYCLES),
+           uart_frame(wave, 2, 25e6 / 57600)]
+    assert got == [0xA5, 0x3C, 0x5A], f"concurrent UARTs sent {[hex(b) for b in got]}"
+    return f"3 concurrent UARTs sent {[hex(b) for b in got]} (115200, 115200, 57600 baud)"
+
+
 def selftest():
     for bad in ("bogus", "set pins, 99", "in pins, 99"):
         try:
@@ -338,7 +361,7 @@ def selftest():
         pass
     else:
         raise AssertionError("schedule rule not enforced")
-    for t in (test_uart_tx, test_uart_rx, test_spi, test_i2c):
+    for t in (test_uart_tx, test_uart_rx, test_spi, test_i2c, test_concurrent_uarts):
         print("OK:", t())
     print("selftest passed")
 

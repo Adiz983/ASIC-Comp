@@ -46,9 +46,13 @@ Opcodes 8 to 15 are reserved and illegal.
 
 ## Per-thread configuration (written by the host)
 
-`pc`, `div`, `set_base`, `out_base`, `side_base`, `in_base`, `msb` (shift
-direction for `in`/`out`), `word_bits` (OSR width for `pull`, default 32),
-TX FIFO contents. `x`, `y`, the OSR and the ISR start at 0.
+`pc`, `div`, `set_base`, `out_base`, `side_base`, `in_base`, `set_count`
+(bits written by `set pins`/`set pindirs`, 1 to 5, default 5), `side_count`
+(bits written by side-set, 1 to 3, default 3), `msb` (shift direction for
+`in`/`out`), `word_bits` (OSR width for `pull`, default 32), TX FIFO contents.
+Set the counts to the width your protocol needs: a write is a read-modify-write
+of a window of `count` pins, so an over-wide `set` erases a neighbouring
+thread's pins (`test_concurrent_uarts` shows this). `x`, `y`, the OSR and the ISR start at 0.
 
 ## Global (host-written) registers
 
@@ -62,24 +66,32 @@ TX FIFO contents. `x`, `y`, the OSR and the ISR start at 0.
   I2C program stops, but words still queued would start a new transaction, so
   the host flushes the TX FIFO when it sees a NACK.
 
-## RTL core v0.1 (`src/pb_*.v`)
+## RTL core v0.2 (`src/pb_*.v`)
 
-One thread, issuing every 4th cycle (the same schedule as `pbsim.SCHED`).
-One visit: c0 issue, c1 the SRAM samples the address, c2 `pb_exec` decodes the
-instruction on the macro output and the thread state updates, c3 new pin values
-are visible. The model has no pipeline latency, so `test/test_core.py` compares
-pin values and spacing and allows one constant offset.
+Up to 8 threads share one pipeline and one SRAM port. A 16-entry slot table
+names the thread that issues in each cycle. One instruction can issue per
+cycle: c0 issue, c1 the SRAM samples the address, c2 `pb_exec` decodes the
+instruction on the macro output and the thread state updates, c3 new pin
+values are visible. A thread is busy from issue to state update, so a table
+that visits it too soon gets a bubble instead of stale state. The spec still
+requires at least 4 slots between visits (the model rejects anything else).
+`test/test_core.py` compares RTL and model pin values and spacing, allowing
+one constant offset for the pipeline latency.
 
 | Host register | Contents |
 |---------------|----------|
-| 0 | bit 0 run, bit 1 soft reset (clears the thread and both FIFOs) |
-| 1 | `[7:0]` div |
-| 2 | `[3:0]` set_base, `[7:4]` out_base, `[11:8]` side_base, `[15:12]` in_base |
-| 3 | bit 0 msb, `[13:8]` word_bits (reset value 32) |
-| 4 | `[15:0]` od |
+| 0 | bit 0 run, bit 1 soft reset (clears all thread state and FIFOs; keeps configuration and the slot table) |
+| 1 | `[15:0]` od |
+| 2 | slot table entry: `[7:4]` index, `[3:0]` value (bit 3 = idle, `[2:0]` thread). All entries reset to idle |
+| 4 | `[7:0]` div (per thread) |
+| 5 | `[3:0]` set_base, `[7:4]` out_base, `[11:8]` side_base, `[15:12]` in_base (per thread) |
+| 6 | `[2:0]` set_count, `[5:3]` side_count (per thread) |
+| 7 | bit 0 msb, `[13:8]` word_bits (per thread) |
+| 8 | `[8:0]` start pc (per thread, write only while run = 0) |
 
-The program is written through the `prog_*` port while run = 0. FIFOs are 4 words
-deep; unlike the model, `push` stalls when the RX FIFO is full.
+Per-thread registers and FIFOs use `thread_sel`. The program is written through
+the `prog_*` port while run = 0. FIFOs are 4 words deep; unlike the model,
+`push` stalls when the RX FIFO is full.
 
 ## Assembler syntax
 
@@ -107,6 +119,7 @@ Numbers accept decimal or `0x` hex. See `programs/uart_tx.asm`.
 | `uart_tx.asm` | decoded like a 115200-baud receiver at the nominal bit time |
 | `uart_rx.asm` | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
 | `spi_master.asm` | mode 0 slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
+| `uart_tx.asm` x3 | three threads run it at once on pins 0, 1, 2 (thread 2 with `div = 2`, half the baud rate); all three bytes decode correctly. With the old fixed 5-bit `set` the same test fails |
 | `i2c_master_write.asm` | open-drain slave model that ACKs its address and stretches SCL for 600 cycles; checks the data byte, ACK bits, one START and one STOP, SCL low >= 4.7 us, SCL high >= 4.0 us, START hold and STOP setup >= 4.0 us at 25 MHz; a wrong address gets a NACK |
 
 ## Open items

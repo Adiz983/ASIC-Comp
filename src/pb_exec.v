@@ -21,6 +21,8 @@ module pb_exec (
     input  wire [3:0]  out_base,
     input  wire [3:0]  side_base,
     input  wire [3:0]  in_base,
+    input  wire [2:0]  set_count,
+    input  wire [2:0]  side_count,
     input  wire        msb,
     input  wire [5:0]  word_bits,
     // FIFO status
@@ -73,7 +75,7 @@ module pb_exec (
 
     assign delay_o = instr[27:20];
 
-    wire [15:0] pins_s = sen ? put(pins, side_base, 6'd3, {29'd0, sval}) : pins;
+    wire [15:0] pins_s = sen ? put(pins, side_base, {3'd0, side_count}, {29'd0, sval}) : pins;
 
     wire [31:0] m_n  = mask(n);
     wire [31:0] m_wb = mask(word_bits);
@@ -120,8 +122,8 @@ module pb_exec (
             4'd1: done = (pins_in[opr[3:0]] == opr[4]);   // wait
             4'd2: begin                                   // set
                 case (dst)
-                    3'd0:    pins_o = put(pins_s, set_base, 6'd5, {24'd0, opr[7:0]});
-                    3'd1:    dirs_o = put(dirs,   set_base, 6'd5, {24'd0, opr[7:0]});
+                    3'd0:    pins_o = put(pins_s, set_base, {3'd0, set_count}, {24'd0, opr[7:0]});
+                    3'd1:    dirs_o = put(dirs,   set_base, {3'd0, set_count}, {24'd0, opr[7:0]});
                     3'd2:    x_o = {8'd0, opr[7:0]};
                     default: y_o = {8'd0, opr[7:0]};
                 endcase

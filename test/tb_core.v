@@ -14,6 +14,7 @@ module tb_core ();
   reg         prog_we = 0;
   reg  [8:0]  prog_addr = 0;
   reg  [31:0] prog_data = 0;
+  reg  [2:0]  thread_sel = 0;
   reg         cfg_we = 0;
   reg  [3:0]  cfg_addr = 0;
   reg  [31:0] cfg_data = 0;
@@ -33,7 +34,7 @@ module tb_core ();
   pb_core dut (
       .clk(clk), .rst_n(rst_n),
       .prog_we(prog_we), .prog_addr(prog_addr), .prog_data(prog_data),
-      .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_data(cfg_data),
+      .thread_sel(thread_sel), .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_data(cfg_data),
       .txf_push(txf_push), .txf_din(txf_din), .txf_full(txf_full),
       .rxf_pop(rxf_pop), .rxf_dout(rxf_dout), .rxf_empty(rxf_empty),
       .pins_in(pins_in), .pins_out(pins_out), .dirs_out(dirs_out), .od_out(od_out),
