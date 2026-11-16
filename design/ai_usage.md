@@ -4,3 +4,4 @@
 | 2026-11 | RTL core v0.1 (pb_core, pb_exec, pb_fifo) and the RTL-vs-model test | Run the test ourselves; compared pin waveform against pbsim.py |
 | 2026-11 | set_count/side_count, multi-thread RTL core with slot table, concurrent-UART tests (model and RTL) | Ran the model tests and the RTL-vs-model tests ourselves |
 | 2026-11 | SPI host interface, chip top level and pin map, pin-level tests, random tests, docs | Ran scripts/check.sh and the CI flow ourselves; model self-checks and RTL-vs-model tests decide, not the author |
+| 2026-11 | WS2812, PS/2, pulse-width, pulse-train and I2C-read programs; scenario framework (pbscen.py); RTL peer tests | Ran scripts/check.sh ourselves; mutation-tested every scenario on the model |

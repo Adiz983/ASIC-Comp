@@ -8,7 +8,7 @@ A hardware-multithreaded ("barrel") processor made for bit-banging protocols. Ei
 
 Instructions are 32 bits wide: opcode, an 8-bit delay, a side-set field that changes pins in the same cycle, and an operand. One instruction can change a pin, hold an exact time, and branch. Instructions: `jmp`, `wait`, `set`, `out`, `in`, `pull`, `push`, `halt`. Pins can be open-drain (for I2C); `wait` and `jmp pin` follow the real pad level, so clock stretching works.
 
-Example programs in `programs/`: UART transmit and receive, SPI master (mode 0), and I2C master write with clock stretching and NACK handling. Three UARTs at two baud rates run at once from one program. Full documentation: `design/isa.md`.
+Example programs in `programs/`: UART transmit and receive, SPI master (mode 0), I2C master write and read with clock stretching and NACK handling, a WS2812 LED strip driver, PS/2 receive, a pulse-width capture program (a small logic analyzer), and a pulse-train generator for PWM bursts, servos and IR codes. Three UARTs at two baud rates run at once from one program. Full documentation: `design/isa.md`.
 
 ## How to test
 

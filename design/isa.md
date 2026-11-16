@@ -138,7 +138,7 @@ several programs share the instruction memory. See `programs/uart_tx.asm`.
 
 ## Not in v0 yet (planned, in this order)
 
-1. I2C read (master receives, drives ACK/NACK) and repeated START
+1. I2C: repeated START and multi-byte transfers (single-byte read and write exist)
 2. `mov` and ALU operations
 3. IRQ flags for thread-to-thread signalling
 4. CRC unit with a programmable polynomial, NRZI, bit-stuffing (low-speed USB)
@@ -146,15 +146,26 @@ several programs share the instruction memory. See `programs/uart_tx.asm`.
 6. Per-pin ownership and a protocol-pin mapping onto the 24 chip pins
 7. Model: bounded FIFOs (the RTL has depth 4 and stalls `push` when full; the model's FIFOs are unbounded)
 
-## Example programs (all checked in `tools/pbsim.py`)
+## Example programs (every one is checked on the model and on the RTL)
 
-| Program | Checked against |
-|---------|-----------------|
-| `uart_tx.asm` | decoded like a 115200-baud receiver at the nominal bit time |
-| `uart_rx.asm` | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
-| `spi_master.asm` | mode 0 slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
-| `uart_tx.asm` x3 | three threads run it at once on pins 0, 1, 2 (thread 2 with `div = 2`, half the baud rate); all three bytes decode correctly. With the old fixed 5-bit `set` the same test fails |
-| `i2c_master_write.asm` | open-drain slave model that ACKs its address and stretches SCL for 600 cycles; checks the data byte, ACK bits, one START and one STOP, SCL low >= 4.7 us, SCL high >= 4.0 us, START hold and STOP setup >= 4.0 us at 25 MHz; a wrong address gets a NACK |
+Each program has a peer model (the thing on the other end of the wires) and checks in
+`tools/pbscen.py`. The same scenarios run on the model and on the RTL.
+
+| Program | What it does | Checked against |
+|---------|--------------|-----------------|
+| `uart_tx.asm` | UART transmit, 8N1 | decoded like a 115200-baud receiver; three copies at once on three pins, one at half the baud rate |
+| `uart_rx.asm` | UART receive | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
+| `spi_master.asm` | SPI master, mode 0, MSB first | slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
+| `i2c_master_write.asm` | I2C write: START, address, data, STOP | open-drain slave that ACKs, stretches SCL for 600 cycles, and checks standard-mode timing; a wrong address gets a NACK |
+| `i2c_master_read.asm` | I2C read of one byte | the same slave answers a read; the master NACKs the byte and stops; a wrong address gets a NACK |
+| `ws2812.asm` | WS2812 LED strip driver | pulse decoder: 0 and 1 high times and bit period inside the datasheet windows, two LEDs decoded back to their colours |
+| `ps2_rx.asm` | PS/2 receive (device to host) | device model sends two frames at 15.6 kHz; start, data, odd parity and stop are returned |
+| `pulse_width.asm` | measures how long a pulse stays high (a small logic analyzer) | three pulses of 100, 777 and 3000 cycles measured within 24 cycles |
+| `pulse_train.asm` | plays (high, low) pulse pairs from the FIFO: PWM bursts, servo pulses, IR codes | exact high and period times |
+
+On the RTL: `uart_tx` (one copy and three at once) is compared cycle by cycle against
+the model in `test/test_core.py`; every other program runs as a scenario in
+`test/test_peers.py`, with the same peer models and checks as the model.
 
 ## Open items
 

@@ -1,0 +1,337 @@
+"""Peers and scenarios (stdlib only).
+
+A scenario is a program, a peer (what sits on the other end of the wires) and
+the checks. The same scenarios run on the model (python3 tools/pbsim.py) and on
+the RTL (test/test_peers.py), so both are held to the same protocol checks.
+
+A peer is a callable (t, out_pins, dirs) -> 16-bit input vector, called once per
+cycle in order, so it may keep state. out_pins and dirs are the chip's outputs.
+"""
+import pbsim
+from pbsim import BAUD_CYCLES, SCHED, at
+
+
+# ---------------------------------------------------------------- peers
+
+class UartSender:
+    """Open loop: back-to-back 8N1 frames on one input pin at the nominal baud rate."""
+
+    def __init__(self, data, start, pin=0, cyc=BAUD_CYCLES):
+        self.data, self.start, self.pin, self.cyc = data, start, pin, cyc
+
+    def __call__(self, t, pins, dirs):
+        n = (t - self.start) / self.cyc
+        if n < 0 or n >= 10 * len(self.data):
+            return 1 << self.pin
+        frame, k = divmod(int(n), 10)
+        bit = 1 if k == 9 else 0 if k == 0 else (self.data[frame] >> (k - 1)) & 1
+        return bit << self.pin
+
+
+class SpiSlave:
+    """Mode 0 slave. Reads the master's MOSI/SCK/CS_N from its output pins; its MISO
+    is input pin 0. Bit 7 is valid once CS_N falls, then MISO shifts on falling SCK."""
+
+    def __init__(self, reply, mosi=0, sck=1, cs=2):
+        self.reply, self.mosi, self.sck, self.cs = reply, mosi, sck, cs
+        self.prev_sck, self.prev_cs, self.idx, self.cur, self.miso, self.rx = 0, 1, 0, 0, 0, []
+
+    def __call__(self, t, pins, dirs):
+        sck, cs, mosi = (pins >> self.sck) & 1, (pins >> self.cs) & 1, (pins >> self.mosi) & 1
+        if not cs:
+            if self.prev_cs:
+                self.idx, self.cur, self.miso = 0, 0, (self.reply >> 7) & 1
+            elif sck > self.prev_sck:
+                self.cur, self.idx = (self.cur << 1) | mosi, self.idx + 1
+                if self.idx == 8:
+                    self.rx.append(self.cur)
+            elif sck < self.prev_sck:
+                self.miso = (self.reply >> (7 - self.idx)) & 1 if self.idx < 8 else 0
+        self.prev_sck, self.prev_cs = sck, cs
+        return self.miso
+
+
+class I2CSlave:
+    """Open-drain bus: SDA = pin 0, SCL = pin 1 (od = pins that are open-drain).
+    ACKs its address and data bytes, can stretch SCL after the address ACK, and
+    answers reads from `reply` (it sends bytes until the master NACKs)."""
+
+    def __init__(self, addr, od=3, stretch=0, reply=()):
+        self.addr, self.od, self.stretch, self.reply = addr, od, stretch, list(reply)
+        self.sda = self.scl = 1  # bus levels in the previous cycle
+        self.drive_sda = self.drive_scl = 1  # 0 = the slave pulls the line low
+        self.hold = self.bits = self.byte = self.txbit = self.tx = 0
+        self.mode, self.first, self.ack, self.read, self.master_nack = "idle", True, False, False, False
+        self.rx, self.edges, self.starts, self.stops = [], [], [], []
+
+    def _next_byte(self):
+        self.tx = self.reply.pop(0) if self.reply else 0xFF
+        self.txbit, self.mode = 0, "tx"
+        self.drive_sda = (self.tx >> 7) & 1
+
+    def __call__(self, t, pins, dirs):
+        low = dirs & ~pins & self.od  # lines the master pulls low
+        sda = (0 if low & 1 else 1) & self.drive_sda
+        scl = (0 if low & 2 else 1) & self.drive_scl
+        rise, fall = scl > self.scl, scl < self.scl
+        if rise or fall:
+            self.edges.append((t, scl))
+        if sda < self.sda and scl and self.scl:  # SDA falls while SCL is high
+            self.mode, self.bits, self.byte, self.first = "rx", 0, 0, True
+            self.starts.append(t)
+        elif sda > self.sda and scl and self.scl:  # SDA rises while SCL is high
+            self.mode, self.drive_sda = "idle", 1
+            self.stops.append(t)
+        elif rise and self.mode == "rx" and self.bits < 8:
+            self.byte, self.bits = (self.byte << 1) | sda, self.bits + 1
+        elif rise and self.mode == "mack":  # the master's ACK/NACK for a byte we sent
+            self.master_nack = bool(sda)
+        elif fall and self.mode == "rx" and self.bits == 8:  # 9th clock: ACK slot
+            if self.first:
+                self.ack, self.read = (self.byte >> 1) == self.addr, bool(self.byte & 1)
+            else:
+                self.ack = True
+                self.rx.append(self.byte)
+            self.drive_sda = 0 if self.ack else 1
+            if self.first and self.ack and self.stretch:
+                self.drive_scl, self.hold = 0, self.stretch
+            self.mode = "ack"
+        elif fall and self.mode == "ack":  # end of the ACK clock
+            self.drive_sda = 1
+            if not self.ack:
+                self.mode = "idle"
+            elif self.read:
+                self._next_byte()
+            else:
+                self.mode, self.bits, self.byte, self.first = "rx", 0, 0, False
+        elif fall and self.mode == "tx":
+            self.txbit += 1
+            if self.txbit < 8:
+                self.drive_sda = (self.tx >> (7 - self.txbit)) & 1
+            else:
+                self.drive_sda, self.mode = 1, "mack"
+        elif fall and self.mode == "mack":
+            if self.master_nack:
+                self.mode = "idle"
+            else:
+                self._next_byte()
+        if self.hold:
+            self.hold -= 1
+            self.drive_scl = 0 if self.hold else 1
+        self.sda, self.scl = sda, scl
+        return sda | scl << 1
+
+
+class Ps2Device:
+    """Open loop PS/2 device: clock = input pin 1, data = input pin 0. Data changes
+    while the clock is high; the host samples on the falling edge."""
+
+    def __init__(self, data, start, half=750, clk=1, dat=0):
+        self.bits = []
+        for b in data:
+            parity = (bin(b).count("1") + 1) & 1  # odd parity over the data bits
+            self.bits += [0] + [(b >> i) & 1 for i in range(8)] + [parity, 1]
+        self.start, self.half, self.clk, self.dat = start, half, clk, dat
+
+    def __call__(self, t, pins, dirs):
+        n = (t - self.start) // (2 * self.half)
+        if t < self.start or n >= len(self.bits):
+            return 1 << self.clk | 1 << self.dat
+        clk = 1 if (t - self.start) % (2 * self.half) < self.half else 0
+        return self.bits[n] << self.dat | clk << self.clk
+
+
+class PulseGen:
+    """Open loop: high pulses (start, width) in cycles on one input pin."""
+
+    def __init__(self, pulses, pin=0):
+        self.pulses, self.pin = pulses, pin
+
+    def __call__(self, t, pins, dirs):
+        return int(any(s <= t < s + w for s, w in self.pulses)) << self.pin
+
+
+# ---------------------------------------------------------------- decoders
+
+def pulses(wave, pin):
+    """[(rise cycle, high width, cycles to the next rise or None)] for each complete
+    high pulse on `pin` of a waveform [(cycle, pins)]. Widths are in cycles."""
+    edges, last = [], (wave[0][1] >> pin) & 1
+    for c, p in wave[1:]:
+        v = (p >> pin) & 1
+        if v != last:
+            edges.append((c, v))
+            last = v
+    rises = [c for c, v in edges if v]
+    falls = [c for c, v in edges if not v]
+    out = []
+    for i, r in enumerate(rises):
+        f = next((x for x in falls if x > r), None)
+        if f is None:
+            break
+        out.append((r, f - r, rises[i + 1] - r if i + 1 < len(rises) else None))
+    return out
+
+
+def i2c_timing(sl, stretch=0):
+    """Standard mode at 25 MHz: SCL low >= 4.7 us (118 cycles), high >= 4.0 us (100),
+    START hold and STOP setup >= 4.0 us."""
+    lows = [b[0] - a[0] for a, b in zip(sl.edges, sl.edges[1:]) if a[1] == 0]
+    highs = [b[0] - a[0] for a, b in zip(sl.edges, sl.edges[1:]) if a[1] == 1]
+    assert min(lows) >= 118 and min(highs) >= 100, f"SCL low {min(lows)}, high {min(highs)} cycles"
+    if stretch:
+        assert max(lows) >= stretch, "the slave's clock stretch never showed on the bus"
+    first_fall = next(t for t, v in sl.edges if v == 0 and t > sl.starts[0])
+    last_rise = max(t for t, v in sl.edges if v == 1 and t < sl.stops[0])
+    assert first_fall - sl.starts[0] >= 100, "START hold under 4 us"
+    assert sl.stops[0] - last_rise >= 100, "STOP setup under 4 us"
+
+
+# ---------------------------------------------------------------- scenarios
+
+def uart_rx():
+    sent = [0x5A, 0xC3]
+
+    def check(res):
+        assert res["rxf"][0] == sent, f"rx got {[hex(b) for b in res['rxf'][0]]}"
+    return dict(name="uart_rx", asm="uart_rx.asm", threads=[dict()], cycles=6000,
+                peer=UartSender(sent, start=1003), check=check)
+
+
+def spi():
+    tx, rx = 0x3C, 0xA5
+    slave = SpiSlave(rx)
+
+    def check(res):
+        wave = res["wave"]
+        rises = [cur[0] for prev, cur in zip(wave, wave[1:]) if not prev[1] & 2 and cur[1] & 2]
+        assert len(rises) == 8 and all(b - a == 40 for a, b in zip(rises, rises[1:])), f"SCK rises {rises}"
+        assert all(not at(wave, e) & 4 for e in rises), "CS_N not low during the transfer"
+        assert sum((at(wave, e) & 1) << (7 - i) for i, e in enumerate(rises)) == tx, "MOSI bits wrong"
+        assert wave[-1][1] & 4, "CS_N not back high"
+        assert slave.rx == [tx], f"slave got {slave.rx}"
+        assert res["rxf"][0] == [rx], f"master got {res['rxf'][0]}"
+    return dict(name="spi_mode0", asm="spi_master.asm", cycles=3000, peer=slave, check=check,
+                threads=[dict(txf=[tx], msb=True, word_bits=8, side_base=1)])
+
+
+def i2c_write():
+    addr, data, stretch = 0x3A, 0x5A, 600
+    sl = I2CSlave(addr, stretch=stretch)
+
+    def check(res):
+        assert sl.rx == [data], f"slave got {[hex(b) for b in sl.rx]}"
+        assert res["rxf"][0] == [0, 0], f"host saw acks {res['rxf'][0]}"
+        assert len(sl.starts) == 1 and len(sl.stops) == 1, "need exactly one START and one STOP"
+        i2c_timing(sl, stretch)
+    return dict(name="i2c_write_stretch", asm="i2c_master_write.asm", cycles=12000, peer=sl, check=check,
+                threads=[dict(txf=[addr << 1, data], msb=True, word_bits=8, side_base=1)])
+
+
+def i2c_write_nack():
+    sl = I2CSlave(0x11)  # nobody home at 0x3a
+
+    def check(res):
+        # the data word is still queued after the abort, so it starts a second
+        # transaction (address 0x2d, also NACKed): the host flushes after a NACK
+        assert res["rxf"][0] == [1, 1] and sl.rx == [] and len(sl.stops) == 2, f"nack case {res['rxf'][0]}"
+    return dict(name="i2c_write_nack", asm="i2c_master_write.asm", cycles=12000, peer=sl, check=check,
+                threads=[dict(txf=[0x3A << 1, 0x5A], msb=True, word_bits=8, side_base=1)])
+
+
+def i2c_read():
+    addr, byte = 0x3A, 0xC3
+    sl = I2CSlave(addr, reply=[byte])
+
+    def check(res):
+        assert res["rxf"][0] == [0, byte], f"host got {[hex(b) for b in res['rxf'][0]]}"
+        assert sl.master_nack, "the master must NACK the single byte"
+        assert len(sl.starts) == 1 and len(sl.stops) == 1, "need exactly one START and one STOP"
+        i2c_timing(sl)
+    return dict(name="i2c_read", asm="i2c_master_read.asm", cycles=12000, peer=sl, check=check,
+                threads=[dict(txf=[(addr << 1) | 1], msb=True, word_bits=8, side_base=1)])
+
+
+def i2c_read_nack():
+    sl = I2CSlave(0x11, reply=[0x99])
+
+    def check(res):
+        assert res["rxf"][0] == [1] and len(sl.stops) == 1, f"nack case {res['rxf'][0]}"
+    return dict(name="i2c_read_nack", asm="i2c_master_read.asm", cycles=12000, peer=sl, check=check,
+                threads=[dict(txf=[(0x3A << 1) | 1], msb=True, word_bits=8, side_base=1)])
+
+
+def ws2812():
+    words = [0xFF0080, 0x123456]
+
+    def check(res):
+        pl = pulses(res["wave"], 0)
+        assert len(pl) == 48, f"{len(pl)} pulses, want 48"
+        bits = []
+        for i, (rise, high, period) in enumerate(pl):
+            bit = high > 15  # 25 MHz: T0H 0.25-0.55 us = 7-13 cycles, T1H 0.65-0.95 us = 17-23
+            assert (17 <= high <= 23) if bit else (7 <= high <= 13), f"pulse {i}: high {high} cycles"
+            if period is not None and i % 24 != 23:
+                assert 24 <= period <= 38, f"pulse {i}: bit period {period} cycles"
+            bits.append(bit)
+        got = [int("".join("1" if b else "0" for b in bits[i:i + 24]), 2) for i in (0, 24)]
+        assert got == words, f"decoded {[hex(w) for w in got]}"
+    return dict(name="ws2812", asm="ws2812.asm", cycles=3000, peer=None, check=check,
+                threads=[dict(txf=words, msb=True, word_bits=24, side_base=0, side_count=1, set_count=1)])
+
+
+def ps2():
+    sent = [0x1C, 0xF0]
+
+    def frame(b):
+        return (b << 1) | (((bin(b).count("1") + 1) & 1) << 9) | (1 << 10)
+
+    def check(res):
+        want = [frame(b) for b in sent]
+        assert res["rxf"][0] == want, f"got {[hex(w) for w in res['rxf'][0]]}, want {[hex(w) for w in want]}"
+    return dict(name="ps2_rx", asm="ps2_rx.asm", threads=[dict()], cycles=40000,
+                peer=Ps2Device(sent, start=500), check=check)
+
+
+def pulse_width():
+    widths = [100, 777, 3000]
+    gen = PulseGen([(500, 100), (2000, 777), (6000, 3000)])
+
+    def check(res):
+        got = [8 * ((-x) & 0xFFFF) for x in res["rxf"][0]]  # 8 cycles per loop pass
+        assert len(got) == 3 and all(abs(g - w) <= 24 for g, w in zip(got, widths)), \
+            f"measured {got}, pulses were {widths}"
+    return dict(name="pulse_width", asm="pulse_width.asm", threads=[dict()], cycles=12000, peer=gen, check=check)
+
+
+def pulse_train():
+    train = [(10, 20), (3, 7)]
+
+    def check(res):
+        pl = pulses(res["wave"], 0)
+        assert len(pl) == 2, f"{len(pl)} pulses"
+        for (rise, high, period), (h, l) in zip(pl, train):
+            assert high == 4 * (h + 2), f"high {high}, want {4 * (h + 2)}"
+        assert pl[0][2] == 4 * (train[0][0] + 2) + 4 * (train[0][1] + 6), f"period {pl[0][2]}"
+    return dict(name="pulse_train", asm="pulse_train.asm", cycles=800, peer=None, check=check,
+                threads=[dict(set_count=1, txf=[h | (l << 16) for h, l in train])])
+
+
+FACTORIES = [uart_rx, spi, i2c_write, i2c_write_nack, i2c_read, i2c_read_nack,
+             ws2812, ps2, pulse_width, pulse_train]
+
+
+def run_model(sc):
+    words = pbsim.load(sc["asm"])
+    wave, th = pbsim.run(words, sc["threads"], SCHED, sc["cycles"], sc["peer"] or (lambda t, p, d: 0))
+    sc["check"](dict(wave=wave, rxf=[h.rxf for h in th]))
+
+
+def run_all():
+    for make in FACTORIES:
+        sc = make()
+        try:
+            run_model(sc)
+        except AssertionError as e:
+            raise AssertionError(f"scenario {sc['name']}: {e}") from None
+        print("OK:", sc["name"])

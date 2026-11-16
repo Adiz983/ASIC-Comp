@@ -98,3 +98,31 @@ def compare(got, wave, cycles, what="pins"):
         assert gv == ev and gt - et == k, \
             f"{what}: RTL cycle {gt} value {gv:#06x}; model cycle {et} value {ev:#06x}; expected offset {k}"
     return k
+
+
+async def run_peer(dut, peer, cycles):
+    """Run with a per-cycle peer model driving pins_in (peer(t, pins_out, dirs_out) -> vector,
+    or None for constant 0). Returns the pin waveform [(cycle, pins)], starting with (0, 0)."""
+    wave, last = [(0, 0)], 0
+    for c in range(cycles):
+        dut.pins_in.value = peer(c, int(dut.pins_out.value), int(dut.dirs_out.value)) if peer else 0
+        await ClockCycles(dut.clk, 1)
+        p = int(dut.pins_out.value)
+        if p != last:
+            wave.append((c, p))
+            last = p
+    return wave
+
+
+async def pop_rx(dut, thread):
+    """Read and pop everything in a thread's RX FIFO through the host port."""
+    words = []
+    dut.thread_sel.value = thread
+    await ClockCycles(dut.clk, 2)
+    while not int(dut.rxf_empty.value):
+        words.append(int(dut.rxf_dout.value))
+        dut.rxf_pop.value = 1
+        await ClockCycles(dut.clk, 1)
+        dut.rxf_pop.value = 0
+        await ClockCycles(dut.clk, 1)
+    return words
