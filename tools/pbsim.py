@@ -9,11 +9,16 @@ import re
 import sys
 from types import SimpleNamespace
 
-OPS = {"jmp": 0, "wait": 1, "set": 2, "out": 3, "pull": 4, "halt": 5, "in": 6, "push": 7}
+OPS = {"jmp": 0, "wait": 1, "set": 2, "out": 3, "pull": 4, "halt": 5, "in": 6, "push": 7,
+       "mov": 8, "irq": 10, "crc": 11}   # opcode 9 is the ALU, see ALU
+ALU = {"add": 0, "sub": 1, "and": 2, "or": 3, "xor": 4, "shl": 5, "shr": 6, "ld": 7}
+MOV_DST = {"x": 0, "y": 1, "osr": 2, "isr": 3, "crc": 4}
+MOV_SRC = {"x": 0, "y": 1, "osr": 2, "isr": 3, "crc": 4, "pins": 5, "null": 6, "status": 7}
+CRC_SRC = {"osr": 0, "x": 1, "y": 2, "pins": 3, "null": 4}
 DEST = {"set": {"pins": 0, "pindirs": 1, "x": 2, "y": 3},
         "out": {"pins": 0, "x": 1, "y": 2, "pindirs": 3, "null": 4},
         "in": {"pins": 0, "x": 1, "y": 2, "null": 3}}
-COND = {"x--": 1, "y--": 2, "pin": 3, "!pin": 4}
+COND = {"x--": 1, "y--": 2, "pin": 3, "!pin": 4, "!x": 5, "!y": 6, "x!=y": 7}
 PROG_WORDS = 512
 HALT_WORD = OPS["halt"] << 28
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,17 +62,39 @@ def encode(s, labels):
     mn, _, rest = s.partition(" ")
     mn = mn.lower()
     args = [a.strip() for a in rest.split(",")] if rest.strip() else []
-    op = OPS[mn]
+    op = 9 if mn in ALU else OPS[mn]
     if mn == "jmp":
         cond, pin = 0, 0
         if len(args) == 2:
             c = args[0].split()
             cond = COND[c[0]]
-            if cond >= 3:
+            if cond in (3, 4):
                 pin = num(c[1], 0, 15, "pin")
         opr = (pin << 12) | (cond << 9) | num(str(labels[args[-1]]), 0, PROG_WORDS - 1, "address")
     elif mn == "wait":
-        opr = (num(args[0], 0, 1, "polarity") << 4) | num(args[1], 0, 15, "pin")
+        if args[1].startswith("irq"):
+            opr = (1 << 5) | (num(args[0], 0, 1, "polarity") << 4) | num(args[1].split()[1], 0, 7, "irq flag")
+        else:
+            opr = (num(args[0], 0, 1, "polarity") << 4) | num(args[1], 0, 15, "pin")
+    elif mn == "mov":
+        src, mop = args[1], 0
+        if src.startswith("~"):
+            mop, src = 1, src[1:].strip()
+        elif src.startswith("::"):
+            mop, src = 2, src[2:].strip()
+        opr = (MOV_DST[args[0]] << 13) | (MOV_SRC[src] << 10) | (mop << 8)
+    elif mn in ALU:
+        kind, imm = 2, 0
+        if args[1] in ("x", "y"):
+            kind = {"x": 0, "y": 1}[args[1]]
+        else:
+            imm = num(args[1], 0, 255, "immediate")
+        opr = (ALU[mn] << 13) | ({"x": 0, "y": 1}[args[0]] << 12) | (kind << 10) | imm
+    elif mn == "irq":
+        fn, flag = rest.replace(",", " ").split()
+        opr = ({"set": 0, "clear": 1}[fn] << 4) | num(flag, 0, 7, "irq flag")
+    elif mn == "crc":
+        opr = (CRC_SRC[args[0]] << 13) | num(args[1], 1, 8, "bit count")
     elif mn == "set":
         dest = DEST["set"][args[0]]
         opr = (dest << 13) | num(args[1], 0, 31 if dest < 2 else 255, "immediate")
@@ -81,6 +108,26 @@ def encode(s, labels):
 def put(v, base, width, val):
     m = ((1 << width) - 1) << base
     return ((v & ~m) | ((val << base) & m)) & 0xFFFF
+
+
+def rev(v, bits):
+    """Reverse the low `bits` bits of v."""
+    return int(format(v & ((1 << bits) - 1), f"0{bits}b")[::-1], 2)
+
+
+def crc_bits(crc, bits, n, msb, ref, poly, width):
+    """Feed n bits into a CRC register. The bits go in the order they would shift
+    out of the OSR: bit 0 first, or bit n-1 first with msb. ref = reflected register
+    (poly is then the reflected polynomial, the usual form for CRC-32, CRC-16/USB)."""
+    mask = (1 << width) - 1
+    poly, crc = poly & mask, crc & mask
+    for i in (range(n - 1, -1, -1) if msb else range(n)):
+        b = (bits >> i) & 1
+        if ref:
+            crc = (crc >> 1) ^ (poly if (crc & 1) ^ b else 0)
+        else:
+            crc = ((crc << 1) & mask) ^ (poly if ((crc >> (width - 1)) & 1) ^ b else 0)
+    return crc & mask
 
 
 def check_schedule(sched):
@@ -104,9 +151,10 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=No
     dflt = dict(pc=0, div=1, set_base=0, out_base=0, side_base=0, in_base=0,
                 set_count=5, side_count=3,
                 msb=False, word_bits=32, x=0, y=0, osr=0, isr=0, isr_n=0,
+                crc=0, crc_poly=0, crc_width=16, crc_ref=False,
                 delay=0, cnt=0, halted=False)
     th = [SimpleNamespace(**{**dflt, **c, "txf": list(c.get("txf", [])), "rxf": []}) for c in threads]
-    pins = dirs = 0
+    pins = dirs = irq = 0
     wave = [(0, 0)]
     for t in range(cycles):
         inp = pins_in(t, pins, dirs)
@@ -137,12 +185,26 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=No
                     h.x = (v - 1) & 0xFFFF
                 else:
                     h.y = (v - 1) & 0xFFFF
+            elif c == 3:
+                take = bool((inp >> p) & 1)
+            elif c == 4:
+                take = not (inp >> p) & 1
+            elif c == 5:
+                take = h.x == 0
+            elif c == 6:
+                take = h.y == 0
             else:
-                take = bool((inp >> p) & 1) == (c == 3)
+                take = h.x != h.y
             if take:
                 nxt = opr & 511
         elif op == 1:  # wait
-            done = ((inp >> (opr & 15)) & 1) == ((opr >> 4) & 1)
+            if (opr >> 5) & 1:  # irq flag; waiting for 1 clears the flag when it completes
+                f = opr & 7
+                done = ((irq >> f) & 1) == ((opr >> 4) & 1)
+                if done and (opr >> 4) & 1:
+                    irq &= ~(1 << f)
+            else:
+                done = ((inp >> (opr & 15)) & 1) == ((opr >> 4) & 1)
         elif op == 2:  # set
             d, imm = opr >> 13, opr & 255
             if d == 0:
@@ -189,6 +251,54 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=No
         elif op == 7:  # push: no FIFO depth limit yet
             h.rxf.append(h.isr)
             h.isr = h.isr_n = 0
+        elif op == 8:  # mov
+            dd, ss, mo = opr >> 13, (opr >> 10) & 7, (opr >> 8) & 3
+            cmask = (1 << h.crc_width) - 1
+            v = [h.x, h.y, h.osr, h.isr, h.crc & cmask, inp >> h.in_base, 0,
+                 int(not h.txf) | int(bool(h.rxf)) << 1][ss] & 0xFFFFFFFF
+            if mo == 1:
+                v = ~v & (cmask if ss == 4 else 0xFFFFFFFF)
+            elif mo == 2:
+                v = rev(v, h.crc_width) if ss == 4 else rev(v, 32)
+            if dd == 0:
+                h.x = v & 0xFFFF
+            elif dd == 1:
+                h.y = v & 0xFFFF
+            elif dd == 2:
+                h.osr = v & ((1 << h.word_bits) - 1)
+            elif dd == 3:
+                h.isr, h.isr_n = v, 0
+            elif dd == 4:
+                h.crc = v & cmask
+        elif op == 9:  # alu on x and y (16 bits)
+            fn, dd, kind, imm = opr >> 13, (opr >> 12) & 1, (opr >> 10) & 3, opr & 255
+            a = h.y if dd else h.x
+            sv = h.x if kind == 0 else h.y if kind == 1 else imm
+            r = [a + sv, a - sv, a & sv, a | sv, a ^ sv, a << (sv & 15), a >> (sv & 15), sv][fn] & 0xFFFF
+            if dd:
+                h.y = r
+            else:
+                h.x = r
+        elif op == 10:  # irq
+            fn, f = (opr >> 4) & 3, opr & 7
+            if fn == 0:
+                irq |= 1 << f
+            elif fn == 1:
+                irq &= ~(1 << f)
+        elif op == 11:  # crc: feed up to 8 bits into the thread's CRC register
+            n, ss = opr & 63, opr >> 13
+            if ss == 0:  # from the OSR, shifted out like `out`
+                if h.msb:
+                    if n > h.word_bits:
+                        raise ValueError("crc count exceeds word_bits")
+                    bits = (h.osr >> (h.word_bits - n)) & ((1 << n) - 1)
+                    h.osr = (h.osr << n) & ((1 << h.word_bits) - 1)
+                else:
+                    bits = h.osr & ((1 << n) - 1)
+                    h.osr >>= n
+            else:
+                bits = [0, h.x, h.y, inp >> h.in_base, 0][ss] & ((1 << n) - 1)
+            h.crc = crc_bits(h.crc, bits, n, h.msb, h.crc_ref, h.crc_poly, h.crc_width)
         else:
             raise ValueError(f"illegal opcode {op} at pc {h.pc}")
         if done:

@@ -4,7 +4,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
 
 # host register addresses (see src/pb_core.v)
-CTRL, OD, SLOT, DIV, BASES, COUNTS, SHIFT, PC = 0, 1, 2, 4, 5, 6, 7, 8
+CTRL, OD, SLOT, DIV, BASES, COUNTS, SHIFT, PC, CRC_POLY, CRC_CFG, IRQ = 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11
 IDLE = 8
 
 
@@ -61,6 +61,8 @@ async def configure_thread(dut, thread, c):
     await cfg(dut, DIV, c.get("div", 1), thread)
     await cfg(dut, SHIFT, int(c.get("msb", False)) | (c.get("word_bits", 32) << 8), thread)
     await cfg(dut, PC, c.get("pc", 0), thread)
+    await cfg(dut, CRC_POLY, c.get("crc_poly", 0), thread)
+    await cfg(dut, CRC_CFG, c.get("crc_width", 16) | (int(c.get("crc_ref", False)) << 8), thread)
     for word in c.get("txf", []):
         await push_tx(dut, word, thread)
 
@@ -100,18 +102,35 @@ def compare(got, wave, cycles, what="pins"):
     return k
 
 
-async def run_peer(dut, peer, cycles):
-    """Run with a per-cycle peer model driving pins_in (peer(t, pins_out, dirs_out) -> vector,
-    or None for constant 0). Returns the pin waveform [(cycle, pins)], starting with (0, 0)."""
+async def run_peer(dut, peer, cycles, threads=1):
+    """Run with a per-cycle peer model driving pins_in (peer(t, pins_out, dirs_out) -> vector, or
+    None for constant 0). The RX FIFOs of `threads` threads are drained through the host port as
+    it goes, so programs may push more than the 4-word FIFO holds. Returns (the pin waveform
+    [(cycle, pins)] starting with (0, 0), one list of received words per thread)."""
     wave, last = [(0, 0)], 0
-    for c in range(cycles):
+    rxf = [[] for _ in range(threads)]
+    ts, popping = 0, False
+    dut.thread_sel.value = 0
+    for c in range(cycles + 40):  # the last 40 cycles only drain
         dut.pins_in.value = peer(c, int(dut.pins_out.value), int(dut.dirs_out.value)) if peer else 0
         await ClockCycles(dut.clk, 1)
         p = int(dut.pins_out.value)
-        if p != last:
+        if c < cycles and p != last:
             wave.append((c, p))
             last = p
-    return wave
+        if popping:                      # the pop strobe lasted one clock: move to the next thread
+            dut.rxf_pop.value = 0
+            popping = False
+            ts = (ts + 1) % threads
+            dut.thread_sel.value = ts
+        elif not int(dut.rxf_empty.value):
+            rxf[ts].append(int(dut.rxf_dout.value))
+            dut.rxf_pop.value = 1
+            popping = True
+        else:
+            ts = (ts + 1) % threads
+            dut.thread_sel.value = ts
+    return wave, rxf
 
 
 async def pop_rx(dut, thread):

@@ -317,13 +317,100 @@ def pulse_train():
                 threads=[dict(set_count=1, txf=[h | (l << 16) for h, l in train])])
 
 
+# ---- CRC: the catalogue definition (Rocksoft model) as an independent reference
+
+def reflect(v, bits):
+    return int(format(v, f"0{bits}b")[::-1], 2)
+
+
+def crc_catalog(data, poly, width, ref, init, xorout):
+    """Bit by bit, straight from the catalogue definition; poly in normal form."""
+    mask = (1 << width) - 1
+    crc = init
+    for byte in data:
+        if ref:
+            byte = reflect(byte, 8)
+        for i in range(7, -1, -1):
+            fb = ((crc >> (width - 1)) & 1) ^ ((byte >> i) & 1)
+            crc = ((crc << 1) & mask) ^ (poly if fb else 0)
+    if ref:
+        crc = reflect(crc, width)
+    return crc ^ xorout
+
+
+# name, polynomial, width, reflected, catalogue check value for b"123456789"
+CRC_ALGOS = [("crc32", 0x04C11DB7, 32, True, 0xCBF43926),
+             ("crc16_usb", 0x8005, 16, True, 0xB4C8),
+             ("crc5_usb", 0x05, 5, True, 0x19),
+             ("crc16_genibus", 0x1021, 16, False, 0xD64E)]
+for _name, _poly, _w, _ref, _check in CRC_ALGOS:  # the reference itself must match the catalogue
+    assert crc_catalog(b"123456789", _poly, _w, _ref, (1 << _w) - 1, (1 << _w) - 1) == _check, _name
+
+
+def crc_scenario(name, poly, width, ref, data, rtl):
+    mask = (1 << width) - 1
+    want = crc_catalog(data, poly, width, ref, mask, mask)
+    cfg = dict(crc_poly=reflect(poly, width) if ref else poly, crc_width=width, crc_ref=ref,
+               txf=[len(data) - 1] + list(data))
+    if not ref:  # MSB-first CRC: bits go in MSB first, so the byte must sit at the top of an 8-bit word
+        cfg.update(msb=True, word_bits=8)
+
+    def check(res):
+        got = res["rxf"][0]
+        assert got == [want], f"{name}: got {[hex(g) for g in got]}, want {want:#x}"
+    return dict(name=name, asm="crc_bytes.asm", threads=[cfg], cycles=800, peer=None, check=check, rtl=rtl)
+
+
+def _crc_factory(algo, data, rtl):
+    name, poly, width, ref, _ = algo
+    label = "catalogue" if len(data) == 9 else "short"
+    return lambda: crc_scenario(f"{name}_{label}", poly, width, ref, data, rtl)
+
+
+def alu_demo():
+    a, b, M = 0x1234, 0x00F7, 0xFFFF
+
+    def rev32(v):
+        return reflect(v, 32)
+    r0, r1 = a, (a + b) & M
+    r2 = (r1 - 2 * b) & M
+    r3 = r2 ^ b
+    r4 = r3 | 0x81
+    r5 = (r4 << 4) & M
+    x = r5 >> 2
+    want = [r0, r1, r2, r3, r4, r5, ~x & 0xFFFFFFFF, rev32(x), 7]
+
+    def check(res):
+        assert res["rxf"][0] == want, f"got {[hex(g) for g in res['rxf'][0]]}, want {[hex(w) for w in want]}"
+    return dict(name="alu_mov_jmp", asm="alu_demo.asm", cycles=1500, peer=None, check=check,
+                threads=[dict(txf=[a | b << 16])])
+
+
+def irq_sync():
+    def check(res):
+        wave = res["wave"]
+        rise0 = next((c for c, p in wave if p & 1), None)
+        rise1 = next((c for c, p in wave if p & 2), None)
+        assert rise0 is not None and rise1 is not None, "a thread never raised its pin"
+        fall0 = next((c for c, p in wave if c > rise0 and not p & 1), None)
+        assert fall0 is not None, "thread 0 never finished"
+        # thread 0 raises pin 0, signals 10 ticks later; thread 1 raises pin 1 as soon as it takes the signal
+        assert 40 <= rise1 - rise0 <= 64, f"thread 1 rose {rise1 - rise0} cycles after thread 0 (the signal is 10 ticks away)"
+        # thread 0 may only go on once thread 1 has taken the signal, then it waits 5 more ticks
+        assert fall0 - rise1 >= 12, f"thread 0 fell only {fall0 - rise1} cycles after thread 1 took the signal"
+    return dict(name="irq_sync", asm="irq_sync.asm", cycles=400, peer=None, check=check, sched=[0, 1, None, None],
+                threads=[dict(set_count=1), dict(set_count=1, set_base=1, pc=5)])
+
+
 FACTORIES = [uart_rx, spi, i2c_write, i2c_write_nack, i2c_read, i2c_read_nack,
-             ws2812, ps2, pulse_width, pulse_train]
+             ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync]
+FACTORIES += [_crc_factory(algo, b"123456789", rtl=False) for algo in CRC_ALGOS]  # the TX FIFO is 4 deep on the chip
+FACTORIES += [_crc_factory(algo, bytes([0x12, 0xAB, 0xFF]), rtl=True) for algo in CRC_ALGOS]
 
 
 def run_model(sc):
     words = pbsim.load(sc["asm"])
-    wave, th = pbsim.run(words, sc["threads"], SCHED, sc["cycles"], sc["peer"] or (lambda t, p, d: 0))
+    wave, th = pbsim.run(words, sc["threads"], sc.get("sched", SCHED), sc["cycles"], sc["peer"] or (lambda t, p, d: 0))
     sc["check"](dict(wave=wave, rxf=[h.rxf for h in th]))
 
 

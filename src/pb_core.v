@@ -23,6 +23,9 @@
 //   6  [2:0] set_count, [5:3] side_count           (thread)
 //   7  bit 0 msb, [13:8] word_bits                 (thread)
 //   8  [8:0] start pc                              (thread, only while run = 0)
+//   9  [31:0] crc_poly                             (thread; reflected polynomial if crc_ref)
+//  10  [5:0] crc_width (1 to 32), bit 8 crc_ref    (thread)
+//  11  [7:0] IRQ flags (overwrites all eight)
 // The program is written through prog_* while run = 0.
 `default_nettype none
 
@@ -69,6 +72,7 @@ module pb_core #(
     reg [3:0]  slot_tbl [0:15];
     reg [3:0]  slot_ctr;
     reg [15:0] pins, dirs;
+    reg [7:0]  irq_flags;
 
     // ---- per-thread state and configuration ----
     reg [8:0]    pc        [0:NT-1];
@@ -87,6 +91,10 @@ module pb_core #(
     reg [2:0]    set_count [0:NT-1];
     reg [2:0]    side_count[0:NT-1];
     reg [5:0]    word_bits [0:NT-1];
+    reg [31:0]   crc_acc   [0:NT-1];
+    reg [31:0]   crc_poly  [0:NT-1];
+    reg [5:0]    crc_width [0:NT-1];
+    reg [NT-1:0] crc_ref;
     reg [NT-1:0] msb;
     reg [NT-1:0] halted;
     reg [NT-1:0] busy;
@@ -123,6 +131,10 @@ module pb_core #(
     wire [2:0]  t_side_count = side_count[tid2];
     wire [5:0]  t_word_bits  = word_bits[tid2];
     wire        t_msb        = msb[tid2];
+    wire [31:0] t_crc        = crc_acc[tid2];
+    wire [31:0] t_crc_poly   = crc_poly[tid2];
+    wire [5:0]  t_crc_width  = crc_width[tid2];
+    wire        t_crc_ref    = crc_ref[tid2];
 
     wire [NT-1:0]    txf_empty_v, txf_full_v, rxf_empty_v, rxf_full_v;
     wire [NT*32-1:0] txf_head_v, rxf_dout_v;
@@ -132,20 +144,24 @@ module pb_core #(
     wire [15:0] e_x, e_y, e_pins, e_dirs;
     wire [31:0] e_osr, e_isr;
     wire [5:0]  e_isr_cnt;
+    wire [31:0] e_crc;
+    wire [7:0]  e_irq;
     wire [7:0]  e_delay;
 
     pb_exec u_exec (
         .instr(sram_dout),
-        .pc(t_pc), .x(t_x), .y(t_y), .osr(t_osr), .isr(t_isr), .isr_cnt(t_isr_cnt),
-        .pins(pins), .dirs(dirs), .pins_in(pins_in),
+        .pc(t_pc), .x(t_x), .y(t_y), .osr(t_osr), .isr(t_isr), .isr_cnt(t_isr_cnt), .crc(t_crc),
+        .pins(pins), .dirs(dirs), .pins_in(pins_in), .irq_flags(irq_flags),
         .set_base(t_set_base), .out_base(t_out_base), .side_base(t_side_base),
         .in_base(t_in_base), .set_count(t_set_count), .side_count(t_side_count),
         .msb(t_msb), .word_bits(t_word_bits),
-        .txf_empty(txf_empty_v[tid2]), .rxf_full(rxf_full_v[tid2]),
+        .crc_poly(t_crc_poly), .crc_width(t_crc_width), .crc_ref(t_crc_ref),
+        .txf_empty(txf_empty_v[tid2]), .rxf_empty(rxf_empty_v[tid2]), .rxf_full(rxf_full_v[tid2]),
         .txf_head(txf_head_v[tid2*32 +: 32]),
         .done(e_done), .halt(e_halt), .pop_tx(e_pop), .push_rx(e_push),
         .pc_o(e_pc), .x_o(e_x), .y_o(e_y), .pins_o(e_pins), .dirs_o(e_dirs),
-        .osr_o(e_osr), .isr_o(e_isr), .isr_cnt_o(e_isr_cnt), .delay_o(e_delay)
+        .osr_o(e_osr), .isr_o(e_isr), .isr_cnt_o(e_isr_cnt), .crc_o(e_crc), .irq_o(e_irq),
+        .delay_o(e_delay)
     );
 
     genvar g;
@@ -175,7 +191,7 @@ module pb_core #(
     always @(posedge clk) begin
         if (!rst_n) begin
             run <= 1'b0;  od <= 16'd0;
-            slot_ctr <= 4'd0;  pins <= 16'd0;  dirs <= 16'd0;
+            slot_ctr <= 4'd0;  pins <= 16'd0;  dirs <= 16'd0;  irq_flags <= 8'd0;
             for (i = 0; i < 16; i = i + 1) slot_tbl[i] <= 4'b1000;   // all idle
             for (i = 0; i < NT; i = i + 1) begin
                 pc[i] <= 9'd0;  x[i] <= 16'd0;  y[i] <= 16'd0;
@@ -186,8 +202,9 @@ module pb_core #(
                 side_base[i] <= 4'd0;  in_base[i] <= 4'd0;
                 set_count[i] <= 3'd5;  side_count[i] <= 3'd3;
                 word_bits[i] <= 6'd32;
+                crc_acc[i] <= 32'd0;  crc_poly[i] <= 32'd0;  crc_width[i] <= 6'd16;
             end
-            msb <= {NT{1'b0}};  halted <= {NT{1'b0}};  busy <= {NT{1'b0}};
+            msb <= {NT{1'b0}};  halted <= {NT{1'b0}};  busy <= {NT{1'b0}};  crc_ref <= {NT{1'b0}};
             v1 <= 1'b0;  v2 <= 1'b0;  tid1 <= 3'd0;  tid2 <= 3'd0;
             men_q <= 1'b0;  wen_q <= 1'b0;  ren_q <= 1'b0;
             addr_q <= 9'd0;  din_q <= 32'd0;
@@ -214,6 +231,12 @@ module pb_core #(
                         word_bits[thread_sel] <= cfg_data[13:8];
                     end
                     4'd8: pc[thread_sel] <= cfg_data[8:0];
+                    4'd9: crc_poly[thread_sel] <= cfg_data;
+                    4'd10: begin
+                        crc_width[thread_sel] <= cfg_data[5:0];
+                        crc_ref[thread_sel]   <= cfg_data[8];
+                    end
+                    4'd11: irq_flags <= cfg_data[7:0];
                     default: ;
                 endcase
             end
@@ -255,16 +278,17 @@ module pb_core #(
                 if (e_done) begin
                     pc[tid2] <= e_pc;  x[tid2] <= e_x;  y[tid2] <= e_y;
                     osr[tid2] <= e_osr;  isr[tid2] <= e_isr;  isr_cnt[tid2] <= e_isr_cnt;
+                    crc_acc[tid2] <= e_crc;  irq_flags <= e_irq;
                     delay[tid2] <= e_delay;
                 end
             end
 
             // soft reset goes last so it wins
             if (soft_rst) begin
-                slot_ctr <= 4'd0;  pins <= 16'd0;  dirs <= 16'd0;
+                slot_ctr <= 4'd0;  pins <= 16'd0;  dirs <= 16'd0;  irq_flags <= 8'd0;
                 for (i = 0; i < NT; i = i + 1) begin
                     pc[i] <= 9'd0;  x[i] <= 16'd0;  y[i] <= 16'd0;
-                    osr[i] <= 32'd0;  isr[i] <= 32'd0;  isr_cnt[i] <= 6'd0;
+                    osr[i] <= 32'd0;  isr[i] <= 32'd0;  isr_cnt[i] <= 6'd0;  crc_acc[i] <= 32'd0;
                     delay[i] <= 8'd0;  cnt[i] <= 8'd0;
                 end
                 halted <= {NT{1'b0}};  busy <= {NT{1'b0}};

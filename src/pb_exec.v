@@ -1,4 +1,4 @@
-// Combinational execute stage for one instruction (ISA v0, design/isa.md).
+// Combinational execute stage for one instruction (ISA, design/isa.md).
 // It mirrors run() in tools/pbsim.py: if you change one, change the other.
 // Outputs are the thread's next state if the instruction completes (done).
 // A stalled instruction (done = 0) changes nothing except the side-set pins.
@@ -13,9 +13,11 @@ module pb_exec (
     input  wire [31:0] osr,
     input  wire [31:0] isr,
     input  wire [5:0]  isr_cnt,
+    input  wire [31:0] crc,
     input  wire [15:0] pins,
     input  wire [15:0] dirs,
     input  wire [15:0] pins_in,
+    input  wire [7:0]  irq_flags,
     // thread configuration
     input  wire [3:0]  set_base,
     input  wire [3:0]  out_base,
@@ -25,8 +27,12 @@ module pb_exec (
     input  wire [2:0]  side_count,
     input  wire        msb,
     input  wire [5:0]  word_bits,
+    input  wire [31:0] crc_poly,
+    input  wire [5:0]  crc_width,
+    input  wire        crc_ref,
     // FIFO status
     input  wire        txf_empty,
+    input  wire        rxf_empty,
     input  wire        rxf_full,
     input  wire [31:0] txf_head,
     // results
@@ -42,6 +48,8 @@ module pb_exec (
     output reg  [31:0] osr_o,
     output reg  [31:0] isr_o,
     output reg  [5:0]  isr_cnt_o,
+    output reg  [31:0] crc_o,
+    output reg  [7:0]  irq_o,
     output wire [7:0]  delay_o
 );
     function [31:0] mask;          // n low bits set (n = 32 gives all ones)
@@ -60,6 +68,48 @@ module pb_exec (
         begin
             m   = (mask(width) << base) & 32'h0000FFFF;
             put = (v & ~m[15:0]) | ((val << base) & m[15:0]);
+        end
+    endfunction
+
+    function [31:0] rev32;         // bit reverse
+        input [31:0] v;
+        integer k;
+        begin
+            for (k = 0; k < 32; k = k + 1) rev32[k] = v[31 - k];
+        end
+    endfunction
+
+    // Feed cnt (1 to 8) bits into a CRC register, one bit at a time.
+    // refl: reflected register (poly is the reflected polynomial).
+    // Bits go in the order they shift out of the OSR: bit 0 first, or bit cnt-1 first with msbf.
+    function [31:0] crc_step;
+        input [31:0] c0;
+        input [7:0]  bits;
+        input [3:0]  cnt;
+        input        msbf;
+        input        refl;
+        input [31:0] poly;
+        input [5:0]  wdt;
+        reg   [31:0] c, m, p;
+        reg          b, fb;
+        integer      i;
+        begin
+            m = (wdt >= 6'd32) ? 32'hFFFFFFFF : ((32'd1 << wdt) - 32'd1);
+            p = poly & m;
+            c = c0 & m;
+            for (i = 0; i < 8; i = i + 1) begin
+                if (i < cnt) begin
+                    b = msbf ? bits[cnt - 1 - i] : bits[i];
+                    if (refl) begin
+                        fb = c[0] ^ b;
+                        c  = (c >> 1) ^ (fb ? p : 32'd0);
+                    end else begin
+                        fb = c[wdt - 1] ^ b;
+                        c  = ((c << 1) & m) ^ (fb ? p : 32'd0);
+                    end
+                end
+            end
+            crc_step = c & m;
         end
     endfunction
 
@@ -89,6 +139,47 @@ module pb_exec (
     wire [31:0] in_bits = in_src & m_n;
     wire [6:0]  cnt_sum = {1'b0, isr_cnt} + {1'b0, n};
 
+    // mov: [15:13] destination, [12:10] source, [9:8] operation (none, invert, reverse)
+    wire [31:0] cmask = (crc_width >= 6'd32) ? 32'hFFFFFFFF : ((32'd1 << crc_width) - 32'd1);
+    wire [5:0]  rsh   = 6'd32 - crc_width;
+    wire [2:0]  msrc  = opr[12:10];
+    wire [1:0]  mop   = opr[9:8];
+    wire [31:0] mv_raw = (msrc == 3'd0) ? {16'd0, x} :
+                         (msrc == 3'd1) ? {16'd0, y} :
+                         (msrc == 3'd2) ? osr :
+                         (msrc == 3'd3) ? isr :
+                         (msrc == 3'd4) ? (crc & cmask) :
+                         (msrc == 3'd5) ? ({16'd0, pins_in} >> in_base) :
+                         (msrc == 3'd6) ? 32'd0 :
+                                          {30'd0, ~rxf_empty, txf_empty};
+    wire [31:0] mv = (mop == 2'd1) ? ((msrc == 3'd4) ? (~mv_raw & cmask) : ~mv_raw) :
+                     (mop == 2'd2) ? ((msrc == 3'd4) ? (rev32(mv_raw & cmask) >> rsh) : rev32(mv_raw)) :
+                     mv_raw;
+
+    // alu on x and y: [15:13] function, [12] destination, [11:10] source (x, y, imm), [7:0] imm
+    wire [15:0] a_d = opr[12] ? y : x;
+    wire [15:0] a_s = (opr[11:10] == 2'd0) ? x : (opr[11:10] == 2'd1) ? y : {8'd0, opr[7:0]};
+    reg  [15:0] a_r;
+    always @* begin
+        case (opr[15:13])
+            3'd0:    a_r = a_d + a_s;
+            3'd1:    a_r = a_d - a_s;
+            3'd2:    a_r = a_d & a_s;
+            3'd3:    a_r = a_d | a_s;
+            3'd4:    a_r = a_d ^ a_s;
+            3'd5:    a_r = a_d << a_s[3:0];
+            3'd6:    a_r = a_d >> a_s[3:0];
+            default: a_r = a_s;
+        endcase
+    end
+
+    // crc: [15:13] source (osr, x, y, pins, null), [5:0] bit count 1 to 8
+    wire [31:0] crc_in = (dst == 3'd0) ? out_bits :
+                         (dst == 3'd1) ? ({16'd0, x} & m_n) :
+                         (dst == 3'd2) ? ({16'd0, y} & m_n) :
+                         (dst == 3'd3) ? (({16'd0, pins_in} >> in_base) & m_n) : 32'd0;
+    wire [31:0] crc_next = crc_step(crc, crc_in[7:0], n[3:0], msb, crc_ref, crc_poly, crc_width);
+
     always @* begin
         done      = 1'b1;
         halt      = 1'b0;
@@ -102,6 +193,8 @@ module pb_exec (
         osr_o     = osr;
         isr_o     = isr;
         isr_cnt_o = isr_cnt;
+        crc_o     = crc;
+        irq_o     = irq_flags;
 
         case (op)
             4'd0: begin                                   // jmp
@@ -115,11 +208,21 @@ module pb_exec (
                         if (y != 16'd0) pc_o = jaddr;
                         y_o = y - 16'd1;
                     end
-                    3'd3:    if (pinbit)  pc_o = jaddr;
-                    default: if (!pinbit) pc_o = jaddr;
+                    3'd3: if (pinbit)         pc_o = jaddr;
+                    3'd4: if (!pinbit)        pc_o = jaddr;
+                    3'd5: if (x == 16'd0)     pc_o = jaddr;
+                    3'd6: if (y == 16'd0)     pc_o = jaddr;
+                    default: if (x != y)      pc_o = jaddr;
                 endcase
             end
-            4'd1: done = (pins_in[opr[3:0]] == opr[4]);   // wait
+            4'd1: begin                                   // wait
+                if (opr[5]) begin                         // IRQ flag; waiting for 1 clears it
+                    done = (irq_flags[opr[2:0]] == opr[4]);
+                    if (done && opr[4]) irq_o[opr[2:0]] = 1'b0;
+                end else begin
+                    done = (pins_in[opr[3:0]] == opr[4]);
+                end
+            end
             4'd2: begin                                   // set
                 case (dst)
                     3'd0:    pins_o = put(pins_s, set_base, {3'd0, set_count}, {24'd0, opr[7:0]});
@@ -161,6 +264,34 @@ module pb_exec (
                     isr_o     = 32'd0;
                     isr_cnt_o = 6'd0;
                 end
+            end
+            4'd8: begin                                   // mov
+                case (dst)
+                    3'd0: x_o = mv[15:0];
+                    3'd1: y_o = mv[15:0];
+                    3'd2: osr_o = mv & m_wb;
+                    3'd3: begin
+                        isr_o     = mv;
+                        isr_cnt_o = 6'd0;
+                    end
+                    3'd4: crc_o = mv & cmask;
+                    default: ;
+                endcase
+            end
+            4'd9: begin                                   // alu
+                if (opr[12]) y_o = a_r;
+                else         x_o = a_r;
+            end
+            4'd10: begin                                  // irq
+                case (opr[5:4])
+                    2'd0: irq_o[opr[2:0]] = 1'b1;
+                    2'd1: irq_o[opr[2:0]] = 1'b0;
+                    default: ;
+                endcase
+            end
+            4'd11: begin                                  // crc
+                if (dst == 3'd0) osr_o = out_osr;
+                crc_o = crc_next;
             end
             default: begin                                // illegal opcode: stop the thread
                 done = 1'b0;

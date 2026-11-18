@@ -12,7 +12,7 @@ import cocotb
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import pbscen  # noqa: E402
 import pbsim  # noqa: E402
-from pbtb import (CTRL, cfg, configure_thread, load_program, pop_rx, reset,  # noqa: E402
+from pbtb import (CTRL, cfg, configure_thread, load_program, reset,  # noqa: E402
                   run_peer, set_slots, start_clock)
 
 
@@ -21,16 +21,18 @@ async def scenarios_pass_on_rtl(dut):
     start_clock(dut)
     for make in pbscen.FACTORIES:
         sc = make()
+        if not sc.get("rtl", True):  # e.g. messages longer than the 4-word TX FIFO
+            continue
         words = pbsim.load(sc["asm"])
         await reset(dut)
         dut.pins_in.value = 0
         await load_program(dut, words)
         for thread, c in enumerate(sc["threads"]):
             await configure_thread(dut, thread, c)
-        await set_slots(dut, pbsim.SCHED * 4)
+        sched = sc.get("sched", pbsim.SCHED)
+        await set_slots(dut, sched * (16 // len(sched)))
         await cfg(dut, CTRL, 1)
-        wave = await run_peer(dut, sc["peer"], sc["cycles"])
-        rxf = [await pop_rx(dut, t) for t in range(len(sc["threads"]))]
+        wave, rxf = await run_peer(dut, sc["peer"], sc["cycles"], len(sc["threads"]))
         try:
             sc["check"](dict(wave=wave, rxf=rxf))
         except AssertionError as e:
