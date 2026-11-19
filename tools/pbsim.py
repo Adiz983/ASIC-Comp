@@ -15,6 +15,7 @@ DEST = {"set": {"pins": 0, "pindirs": 1, "x": 2, "y": 3},
         "in": {"pins": 0, "x": 1, "y": 2, "null": 3}}
 COND = {"x--": 1, "y--": 2, "pin": 3, "!pin": 4}
 PROG_WORDS = 512
+FIFO_DEPTH = 4  # TX and RX FIFO depth per thread; push stalls while the RX FIFO is full
 HALT_WORD = OPS["halt"] << 28
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -84,25 +85,28 @@ def put(v, base, width, val):
 
 
 def check_schedule(sched):
-    # shortcut: a thread may issue at most once per 4 slots; the RTL will
-    # insert a bubble instead, so upgrade this to a bubble model with the RTL.
+    """Number of slot table entries that break the once-per-4-slots rule. The
+    hardware (and run() below) turns each into a bubble, so this is only a
+    diagnostic for slot tables."""
+    bad = 0
     for i, a in enumerate(sched):
-        for d in (1, 2, 3):
-            assert a is None or sched[(i + d) % len(sched)] != a, \
-                f"thread {a} scheduled twice within 4 slots"
+        bad += sum(a is not None and sched[(i + d) % len(sched)] == a for d in (1, 2, 3))
+    return bad
 
 
-def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
+def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, final=None, trace=None):
     """One slot per cycle. threads: list of dicts overriding the defaults below
     (txf = words queued by the host). pins_in(t, out_pins, dirs) is called once
     per cycle, in order, and returns the 16-bit input vector (so it may keep
     state, e.g. an I2C slave). Returns (waveform [(cycle, out_pins)] on change,
-    thread states)."""
-    check_schedule(sched)
+    thread states). If a dict is passed as `final`, it receives the pins and dirs
+    at the end. A list passed as `trace` receives (cycle, thread, pc, word, completed)
+    for every instruction attempt. A thread granted a slot within 4 slots of its previous grant
+    gets a bubble: the slot is wasted and nothing about the thread changes."""
     prog = (words + [HALT_WORD] * PROG_WORDS)[:PROG_WORDS]
     dflt = dict(pc=0, div=1, set_base=0, out_base=0, side_base=0, in_base=0,
                 msb=False, word_bits=32, x=0, y=0, osr=0, isr=0, isr_n=0,
-                delay=0, cnt=0, halted=False)
+                delay=0, cnt=0, halted=False, last=-4)
     th = [SimpleNamespace(**{**dflt, **c, "txf": list(c.get("txf", [])), "rxf": []}) for c in threads]
     pins = dirs = 0
     wave = [(0, 0)]
@@ -112,6 +116,9 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
         if i is None or th[i].halted:
             continue
         h = th[i]
+        if t - h.last < 4:  # bubble
+            continue
+        h.last = t
         h.cnt += 1
         if h.cnt < h.div:
             continue
@@ -184,15 +191,22 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0):
             else:
                 h.isr = (h.isr | bits << h.isr_n) & 0xFFFFFFFF
             h.isr_n = min(32, h.isr_n + n)
-        elif op == 7:  # push: no FIFO depth limit yet
-            h.rxf.append(h.isr)
-            h.isr = h.isr_n = 0
-        else:
-            raise ValueError(f"illegal opcode {op} at pc {h.pc}")
+        elif op == 7:  # push: stall while the RX FIFO is full
+            if len(h.rxf) < FIFO_DEPTH:
+                h.rxf.append(h.isr)
+                h.isr = h.isr_n = 0
+            else:
+                done = False
+        else:  # illegal opcode: the thread halts
+            h.halted, done = True, False
+        if trace is not None:
+            trace.append((t, i, h.pc, w, done))
         if done:
             h.pc, h.delay = nxt, delay
         if pins != wave[-1][1]:
             wave.append((t, pins))
+    if final is not None:
+        final.update(pins=pins, dirs=dirs)
     return wave, th
 
 
@@ -201,7 +215,8 @@ def at(wave, t):
 
 
 def load(name):
-    return assemble(open(os.path.join(HERE, "..", "programs", name)).read())
+    with open(os.path.join(HERE, "..", "programs", name)) as f:
+        return assemble(f.read())
 
 
 SCHED = [0, None, None, None]
@@ -324,6 +339,28 @@ def test_i2c():
     return f"i2c wrote {sl.rx[0]:#04x} through a {stretch}-cycle stretch, acks {th[0].rxf}; wrong address -> NACK"
 
 
+def test_bubbles():
+    # A slot table that grants a thread twice within 4 slots wastes the extra
+    # slot: the waveform must equal the one from a table that obeys the rule.
+    byte = 0xA5
+    good, _ = run(load("uart_tx.asm"), [dict(txf=[byte])], SCHED, 3000)
+    for sched in ([0, 0, None, None], [0, 0, 0, 0], [0, 0, None, None, 0, 0, None, None]):
+        wave, _ = run(load("uart_tx.asm"), [dict(txf=[byte])], sched, 3000)
+        assert wave == good, f"bubble case {sched} differs"
+    assert check_schedule([0, 0, None, None]) > 0 and check_schedule(SCHED) == 0
+    # the thread's own slots are what counts: two threads may alternate freely
+    _, th = run(load("uart_rx.asm"), [dict(), dict()], [0, 1, None, None], 10)
+    return "bubbles leave the waveform unchanged"
+
+
+def test_fifo_limits():
+    _, th = run(assemble("again: push\n jmp again"), [dict()], SCHED, 400)
+    assert len(th[0].rxf) == FIFO_DEPTH and not th[0].halted, "push must stall on a full RX FIFO"
+    _, th = run([8 << 28], [dict()], SCHED, 20)
+    assert th[0].halted, "an illegal opcode halts the thread"
+    return f"push stalls at {FIFO_DEPTH} words, illegal opcode halts"
+
+
 def selftest():
     for bad in ("bogus", "set pins, 99", "in pins, 99"):
         try:
@@ -332,12 +369,8 @@ def selftest():
             pass
         else:
             raise AssertionError(f"'{bad}' should not assemble")
-    try:
-        run(load("uart_tx.asm"), [dict()], [0, 0, None, None], 10)
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("schedule rule not enforced")
+    for t in (test_bubbles, test_fifo_limits):
+        print("OK:", t())
     for t in (test_uart_tx, test_uart_rx, test_spi, test_i2c):
         print("OK:", t())
     print("selftest passed")

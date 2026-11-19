@@ -1,43 +1,74 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Tiny Tapeout Verilog Project Template
+# Barrel-Threaded Protocol Emulator
 
-- **The Project: https://blog.janestreet.com/protocol-emulator-asic-competition/**
-- [Read the documentation for project](docs/info.md)
+Entry for the [Jane Street protocol emulator ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/)
+(Tiny Tapeout, IHP CMOS5L, 8x4 tiles). A programmable chip that bit-bangs UART, SPI,
+I2C and more with exact timing, and can be reprogrammed for new protocols after
+fabrication.
 
-## What is Tiny Tapeout?
+- **Eight hardware threads share one pipeline**, scheduled by a host-written slot
+  table. Each thread has its own PC, registers, shift registers, FIFOs, clock divider
+  and pin window.
+- **PIO-style instruction set** with per-instruction delays and side-set pins, 512
+  words of program memory in an IHP SRAM macro.
+- **SPI host port** for loading programs and moving data; `tools/pbhost.py` is the
+  driver.
+- Documentation: [datasheet](docs/info.md), [ISA](design/isa.md),
+  [host interface](design/host_interface.md), [verification](design/verification.md),
+  [decisions](design/decisions.md), [AI usage](design/ai_usage.md).
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+## Status
 
-To learn more and get started, visit https://tinytapeout.com.
+| Area | State |
+|------|-------|
+| ISA v0, assembler and reference model (`tools/pbsim.py`) | done |
+| RTL (`src/pb_*.v`, `src/project.v`) | done, passes all tests |
+| Protocols on the RTL | UART TX/RX, SPI master (mode 0), I2C master write; several at once |
+| Verification | directed protocol tests plus random programs compared with the model cycle for cycle |
+| Gate-level simulation, timing closure, GDS and precheck | **not yet run** (needs the Tiny Tapeout flow) |
+| Stretch goals (low-speed USB, 10BASE-T) | not started; need CRC, NRZI, bit-stuffing and autopush/autopull first |
+| I2C read and repeated START, `mov`/ALU, IRQs | planned (see `design/isa.md`) |
 
-## Set up your Verilog project
+Deadline: January 18, 2027.
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+## Quick start
 
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+```sh
+pip install -r test/requirements.txt         # also needs iverilog
+python3 tools/pbsim.py                       # reference model self-checks
+python3 tools/pbsim.py programs/uart_tx.asm  # assemble: one hex word per line
+cd test && make                              # RTL simulation, about 80 s
+```
 
-## Enable GitHub actions to build the results page
+On the board, load a program with `tools/pbhost.py`:
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+```python
+chip = PBHost(xfer)            # xfer() clocks 6 bytes through SPI, see pbhost.py
+chip.load_program(words)       # also sets PROG_LEN
+chip.config_thread(0)
+chip.tx_push(0, 0x41)
+chip.set_slots([0, None, None, None])
+chip.start_thread(0)
+chip.run()
+```
 
-## Resources
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `src/` | RTL: `pb_core` (threads, scheduler, registers), `pb_exec` (instruction execution), `pb_fifo`, `pb_host` (SPI to register bus), `project.v` (top, pins, SRAM macro) |
+| `programs/` | example assembly: UART TX/RX, SPI master, I2C master write |
+| `tools/` | `pbsim.py` assembler and reference model, `pbhost.py` host driver |
+| `test/` | cocotb tests, including the random differential test |
+| `design/` | ISA, host interface, verification write-up, decisions, AI usage log |
+
+## Tiny Tapeout
+
+[Tiny Tapeout](https://tinytapeout.com) makes it cheap to manufacture small digital
+designs. This repository uses its IHP Verilog template; the GitHub actions harden the
+design with LibreLane and run the tests.
 
 - [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
 - [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
-
-## What next?
-
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+- [Join the community](https://tinytapeout.com/discord)
