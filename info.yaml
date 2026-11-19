@@ -3,7 +3,7 @@ project:
   title:        "Barrel-Threaded Protocol Emulator"
   author:       "Adiz Fazilov, Jason Evans"
   discord:      ""
-  description:  "8-thread barrel processor with a slot table, per-thread dividers and pin windows, and an SPI host port; bit-bangs UART, SPI, I2C and more"
+  description:  "4-thread barrel processor with a slot table, per-thread dividers and pin windows, and an SPI host port; bit-bangs UART, SPI, I2C and more"
   language:     "Verilog"
   clock_hz:     25000000
 

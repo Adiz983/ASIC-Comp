@@ -30,7 +30,7 @@
 `default_nettype none
 
 module pb_core #(
-    parameter NT  = 8,        // threads, at most 8
+    parameter NT  = 4,        // threads, at most 8
     parameter FAW = 2         // FIFO depth = 2**FAW words
 ) (
     input  wire        clk,

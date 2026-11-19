@@ -22,7 +22,7 @@ module tt_um_adiz983 (
     input  wire       clk,      // clock
     input  wire       rst_n     // reset_n - low to reset
 );
-    localparam NT  = 8;         // threads (at most 8)
+    localparam NT  = 4;         // threads (at most 8)
     localparam FAW = 2;         // FIFO depth = 2**FAW words
 
     // host interface
