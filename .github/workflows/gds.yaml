@@ -18,6 +18,16 @@ jobs:
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
 
+      - name: Upload timing reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: timing-reports
+          path: |
+            runs/wokwi/*-openroad-stapostpnr/**
+            runs/wokwi/final/metrics.json
+          if-no-files-found: warn
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
