@@ -117,24 +117,30 @@ module pb_core #(
     wire       i_exec  = i_tick && (delay[i_tid] == 8'd0);
 
     // ---- execute (thread tid2) ----
-    wire [8:0]  t_pc         = pc[tid2];
-    wire [15:0] t_x          = x[tid2];
-    wire [15:0] t_y          = y[tid2];
-    wire [31:0] t_osr        = osr[tid2];
-    wire [31:0] t_isr        = isr[tid2];
-    wire [5:0]  t_isr_cnt    = isr_cnt[tid2];
-    wire [3:0]  t_set_base   = set_base[tid2];
-    wire [3:0]  t_out_base   = out_base[tid2];
-    wire [3:0]  t_side_base  = side_base[tid2];
-    wire [3:0]  t_in_base    = in_base[tid2];
-    wire [2:0]  t_set_count  = set_count[tid2];
-    wire [2:0]  t_side_count = side_count[tid2];
-    wire [5:0]  t_word_bits  = word_bits[tid2];
-    wire        t_msb        = msb[tid2];
-    wire [31:0] t_crc        = crc_acc[tid2];
-    wire [31:0] t_crc_poly   = crc_poly[tid2];
-    wire [5:0]  t_crc_width  = crc_width[tid2];
-    wire        t_crc_ref    = crc_ref[tid2];
+    // Thread state for the instruction in c2, copied in c1 (tid1). A thread has
+    // at most one instruction in flight, so its state cannot change in between.
+    // This keeps the thread-select fanout and the thread mux out of the execute path.
+    reg [8:0]  t_pc;
+    reg [15:0] t_x, t_y;
+    reg [31:0] t_osr, t_isr;
+    reg [5:0]  t_isr_cnt;
+    reg [3:0]  t_set_base, t_out_base, t_side_base, t_in_base;
+    reg [2:0]  t_set_count, t_side_count;
+    reg [5:0]  t_word_bits;
+    reg        t_msb;
+    reg [31:0] t_crc, t_crc_poly;
+    reg [5:0]  t_crc_width;
+    reg        t_crc_ref;
+    always @(posedge clk) begin
+        t_pc <= pc[tid1];  t_x <= x[tid1];  t_y <= y[tid1];
+        t_osr <= osr[tid1];  t_isr <= isr[tid1];  t_isr_cnt <= isr_cnt[tid1];
+        t_set_base <= set_base[tid1];  t_out_base <= out_base[tid1];
+        t_side_base <= side_base[tid1];  t_in_base <= in_base[tid1];
+        t_set_count <= set_count[tid1];  t_side_count <= side_count[tid1];
+        t_word_bits <= word_bits[tid1];  t_msb <= msb[tid1];
+        t_crc <= crc_acc[tid1];  t_crc_poly <= crc_poly[tid1];
+        t_crc_width <= crc_width[tid1];  t_crc_ref <= crc_ref[tid1];
+    end
 
     wire [NT-1:0]    txf_empty_v, txf_full_v, rxf_empty_v, rxf_full_v;
     wire [NT*32-1:0] txf_head_v, rxf_dout_v;
