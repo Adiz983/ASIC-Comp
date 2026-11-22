@@ -7,9 +7,10 @@
 //   c0  issue : slot table -> thread; divider/delay bookkeeping; if the thread
 //               executes, its pc goes to the SRAM address register
 //   c1  the macro samples the address at the end of the cycle
-//   c2  the macro output holds the instruction; pb_exec decodes it and the
-//       thread's state is updated at the end of the cycle
-//   c3  new state (and pins) visible
+//   c2  the macro output holds the instruction; it is registered into ir and
+//       the thread's state is copied into the execute registers (t_*)
+//   c3  pb_exec decodes ir and the thread's state is updated at the end of the cycle
+//   c4  new state (and pins) visible
 // A thread is "busy" from issue until its state update, so a slot table that
 // schedules a thread too soon gets a bubble instead of stale state. The spec
 // (and the model) require at least 4 slots between visits of the same thread.
@@ -100,8 +101,9 @@ module pb_core #(
     reg [NT-1:0] busy;
 
     // ---- pipeline registers ----
-    reg        v1, v2;
-    reg [2:0]  tid1, tid2;
+    reg        v1, v2, v3;
+    reg [2:0]  tid1, tid2, tid3;
+    reg [31:0] ir;               // the instruction, registered out of the SRAM (c3)
     reg        men_q, wen_q, ren_q;
     reg [8:0]  addr_q;
     reg [31:0] din_q;
@@ -116,8 +118,8 @@ module pb_core #(
     wire       i_tick  = i_valid && !(i_cnt_n < {1'b0, div[i_tid]});
     wire       i_exec  = i_tick && (delay[i_tid] == 8'd0);
 
-    // ---- execute (thread tid2) ----
-    // Thread state for the instruction in c2, copied in c1 (tid1). A thread has
+    // ---- execute (thread tid3, instruction in ir) ----
+    // Thread state for the instruction in c3, copied in c2 (tid2). A thread has
     // at most one instruction in flight, so its state cannot change in between.
     // This keeps the thread-select fanout and the thread mux out of the execute path.
     reg [8:0]  t_pc;
@@ -132,14 +134,14 @@ module pb_core #(
     reg [5:0]  t_crc_width;
     reg        t_crc_ref;
     always @(posedge clk) begin
-        t_pc <= pc[tid1];  t_x <= x[tid1];  t_y <= y[tid1];
-        t_osr <= osr[tid1];  t_isr <= isr[tid1];  t_isr_cnt <= isr_cnt[tid1];
-        t_set_base <= set_base[tid1];  t_out_base <= out_base[tid1];
-        t_side_base <= side_base[tid1];  t_in_base <= in_base[tid1];
-        t_set_count <= set_count[tid1];  t_side_count <= side_count[tid1];
-        t_word_bits <= word_bits[tid1];  t_msb <= msb[tid1];
-        t_crc <= crc_acc[tid1];  t_crc_poly <= crc_poly[tid1];
-        t_crc_width <= crc_width[tid1];  t_crc_ref <= crc_ref[tid1];
+        t_pc <= pc[tid2];  t_x <= x[tid2];  t_y <= y[tid2];
+        t_osr <= osr[tid2];  t_isr <= isr[tid2];  t_isr_cnt <= isr_cnt[tid2];
+        t_set_base <= set_base[tid2];  t_out_base <= out_base[tid2];
+        t_side_base <= side_base[tid2];  t_in_base <= in_base[tid2];
+        t_set_count <= set_count[tid2];  t_side_count <= side_count[tid2];
+        t_word_bits <= word_bits[tid2];  t_msb <= msb[tid2];
+        t_crc <= crc_acc[tid2];  t_crc_poly <= crc_poly[tid2];
+        t_crc_width <= crc_width[tid2];  t_crc_ref <= crc_ref[tid2];
     end
 
     wire [NT-1:0]    txf_empty_v, txf_full_v, rxf_empty_v, rxf_full_v;
@@ -155,15 +157,15 @@ module pb_core #(
     wire [7:0]  e_delay;
 
     pb_exec u_exec (
-        .instr(sram_dout),
+        .instr(ir),
         .pc(t_pc), .x(t_x), .y(t_y), .osr(t_osr), .isr(t_isr), .isr_cnt(t_isr_cnt), .crc(t_crc),
         .pins(pins), .dirs(dirs), .pins_in(pins_in), .irq_flags(irq_flags),
         .set_base(t_set_base), .out_base(t_out_base), .side_base(t_side_base),
         .in_base(t_in_base), .set_count(t_set_count), .side_count(t_side_count),
         .msb(t_msb), .word_bits(t_word_bits),
         .crc_poly(t_crc_poly), .crc_width(t_crc_width), .crc_ref(t_crc_ref),
-        .txf_empty(txf_empty_v[tid2]), .rxf_empty(rxf_empty_v[tid2]), .rxf_full(rxf_full_v[tid2]),
-        .txf_head(txf_head_v[tid2*32 +: 32]),
+        .txf_empty(txf_empty_v[tid3]), .rxf_empty(rxf_empty_v[tid3]), .rxf_full(rxf_full_v[tid3]),
+        .txf_head(txf_head_v[tid3*32 +: 32]),
         .done(e_done), .halt(e_halt), .pop_tx(e_pop), .push_rx(e_push),
         .pc_o(e_pc), .x_o(e_x), .y_o(e_y), .pins_o(e_pins), .dirs_o(e_dirs),
         .osr_o(e_osr), .isr_o(e_isr), .isr_cnt_o(e_isr_cnt), .crc_o(e_crc), .irq_o(e_irq),
@@ -176,13 +178,13 @@ module pb_core #(
             pb_fifo #(.W(32), .AW(FAW)) u_txf (
                 .clk(clk), .rst_n(rst_n), .flush(soft_rst),
                 .push(txf_push && (thread_sel == g)), .din(txf_din),
-                .pop(v2 && (tid2 == g) && e_done && e_pop),
+                .pop(v3 && (tid3 == g) && e_done && e_pop),
                 .dout(txf_head_v[g*32 +: 32]),
                 .empty(txf_empty_v[g]), .full(txf_full_v[g])
             );
             pb_fifo #(.W(32), .AW(FAW)) u_rxf (
                 .clk(clk), .rst_n(rst_n), .flush(soft_rst),
-                .push(v2 && (tid2 == g) && e_done && e_push), .din(t_isr),
+                .push(v3 && (tid3 == g) && e_done && e_push), .din(t_isr),
                 .pop(rxf_pop && (thread_sel == g)),
                 .dout(rxf_dout_v[g*32 +: 32]),
                 .empty(rxf_empty_v[g]), .full(rxf_full_v[g])
@@ -211,7 +213,8 @@ module pb_core #(
                 crc_acc[i] <= 32'd0;  crc_poly[i] <= 32'd0;  crc_width[i] <= 6'd16;
             end
             msb <= {NT{1'b0}};  halted <= {NT{1'b0}};  busy <= {NT{1'b0}};  crc_ref <= {NT{1'b0}};
-            v1 <= 1'b0;  v2 <= 1'b0;  tid1 <= 3'd0;  tid2 <= 3'd0;
+            v1 <= 1'b0;  v2 <= 1'b0;  v3 <= 1'b0;  tid1 <= 3'd0;  tid2 <= 3'd0;  tid3 <= 3'd0;
+            ir <= 32'd0;
             men_q <= 1'b0;  wen_q <= 1'b0;  ren_q <= 1'b0;
             addr_q <= 9'd0;  din_q <= 32'd0;
         end else begin
@@ -251,6 +254,8 @@ module pb_core #(
             slot_ctr <= run ? (slot_ctr + 4'd1) : 4'd0;
             v1   <= i_exec;   tid1 <= i_tid;
             v2   <= v1;       tid2 <= tid1;
+            v3   <= v2;       tid3 <= tid2;
+            ir   <= sram_dout;
 
             // SRAM input registers: host writes while stopped, fetches while running
             men_q <= 1'b0;  wen_q <= 1'b0;  ren_q <= 1'b0;
@@ -275,17 +280,17 @@ module pb_core #(
             end
             if (i_exec) busy[i_tid] <= 1'b1;
 
-            // commit the instruction that is now on sram_dout
-            if (v2) begin
+            // commit the instruction that is now in ir
+            if (v3) begin
                 pins <= e_pins;
                 dirs <= e_dirs;
-                busy[tid2] <= 1'b0;
-                if (e_halt) halted[tid2] <= 1'b1;
+                busy[tid3] <= 1'b0;
+                if (e_halt) halted[tid3] <= 1'b1;
                 if (e_done) begin
-                    pc[tid2] <= e_pc;  x[tid2] <= e_x;  y[tid2] <= e_y;
-                    osr[tid2] <= e_osr;  isr[tid2] <= e_isr;  isr_cnt[tid2] <= e_isr_cnt;
-                    crc_acc[tid2] <= e_crc;  irq_flags <= e_irq;
-                    delay[tid2] <= e_delay;
+                    pc[tid3] <= e_pc;  x[tid3] <= e_x;  y[tid3] <= e_y;
+                    osr[tid3] <= e_osr;  isr[tid3] <= e_isr;  isr_cnt[tid3] <= e_isr_cnt;
+                    crc_acc[tid3] <= e_crc;  irq_flags <= e_irq;
+                    delay[tid3] <= e_delay;
                 end
             end
 
@@ -298,7 +303,7 @@ module pb_core #(
                     delay[i] <= 8'd0;  cnt[i] <= 8'd0;
                 end
                 halted <= {NT{1'b0}};  busy <= {NT{1'b0}};
-                v1 <= 1'b0;  v2 <= 1'b0;
+                v1 <= 1'b0;  v2 <= 1'b0;  v3 <= 1'b0;
             end
         end
     end

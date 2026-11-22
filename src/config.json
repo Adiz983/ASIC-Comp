@@ -23,6 +23,11 @@
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
 
+  "//": "Setup guard band: the resizer stops at zero slack in the typical corner, but the slow corner",
+  "//": "(1.08 V, 125 C) is about 1.3x slower, so ask for 12 ns of slack at CLOCK_PERIOD 40.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 12,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 12,
+
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
