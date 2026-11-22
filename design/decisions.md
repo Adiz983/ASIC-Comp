@@ -27,3 +27,4 @@
 | Setup guard band: `PL_RESIZER_SETUP_SLACK_MARGIN` and `GRT_RESIZER_SETUP_SLACK_MARGIN` = 12 ns | The resizer stops at zero slack in the typical corner, and the slow corner is about 1.3 times slower. The margin makes it over-fix. Result: slow-corner setup slack +4.0 ns |
 | Dropped: rewriting the CRC step as one left-aligned chain | Proved equivalent in Python (307,200 random cases), but the worst path had no XOR cells, so the CRC chain was not the bottleneck. Not applied |
 | Upload the post-route STA reports as a CI artifact, even when the flow fails | The CI log only shows a truncated slack table; the reports name the failing paths and their slack |
+| Two-flop input synchroniser on the protocol input pins | The pads are asynchronous to the clock, and the pins fed the execute stage directly. Cost: 26 flip-flops and the input is sampled 5 cycles after issue instead of 3 |

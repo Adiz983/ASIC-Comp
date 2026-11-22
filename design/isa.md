@@ -118,7 +118,8 @@ thread state) were added to close timing; see "Timing" below.
 
 Against the model, RTL pin changes appear **4 cycles later** (the offset
 `test/test_core.py` measures and requires to be constant), and the RTL samples
-the input pins 3 cycles after issue (the model samples them at issue).
+the input pins 5 cycles after issue, two of them in the input synchroniser (the
+model samples them at issue).
 Closed-loop peers are therefore checked at protocol level, not cycle by cycle.
 
 | Host register | Contents |
@@ -171,6 +172,7 @@ is `uio[n]` (n < 8) or `ui[n-5]` (8 <= n < 13). Pins 8 to 14 drive their output
 regardless of `pindirs`. Output pin 15 and input pins 13 to 15 do not exist.
 A protocol that needs separate input and output wires puts the input on pins 8
 to 12 (for example SPI MISO: `in_base = 8`) and uses pins 0 to 7 for outputs.
+The 13 protocol input pins go through a two-flop synchroniser before the core.
 
 Host SPI: mode 0, MSB first, SCK at most clk / 16. Every frame is 56 clocks
 with CS_N low: 16 command bits, 8 dummy clocks, 32 data bits.
@@ -205,9 +207,7 @@ several programs share the instruction memory. See `programs/uart_tx.asm`.
 2. NRZI, bit stuffing, a differential pin pair, SE0 and clock recovery (low-speed USB; the CRC unit already covers CRC-5 and CRC-16)
 3. Autopush / autopull, so shifting does not cost instruction slots (fast SPI)
 4. Per-pin ownership
-5. Input synchronisers: the input pins go straight into the execute stage, so an
-   input that changes right at a clock edge can be sampled mid-transition
-6. Model: bounded FIFOs (the RTL has depth 4 and stalls `push` when full; the model's FIFOs are unbounded)
+5. Model: bounded FIFOs (the RTL has depth 4 and stalls `push` when full; the model's FIFOs are unbounded)
 
 ## Example programs (checked on the model; all but one check also on the RTL)
 

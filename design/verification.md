@@ -91,10 +91,9 @@ Commit `7084150` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 - Formal verification (no properties written yet).
 - Cycle-exact RTL-vs-model comparison covers programs without changing inputs.
   For programs that read changing pins, the RTL is checked at protocol level
-  (see above), because the RTL samples pins three cycles after the model.
+  (see above), because the RTL samples pins five cycles after the model.
 - The random programs do not use `push`, and do not fill or drain the FIFOs
   (the model's FIFOs are unbounded, the RTL's are 4 deep).
-- The input pins are not synchronised to the clock.
 - The gate-level run covers only the chip-level SPI test.
 - I2C repeated START and multi-byte transfers.
 

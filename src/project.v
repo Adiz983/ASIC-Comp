@@ -1,5 +1,5 @@
 /*
- * Barrel-threaded protocol emulator: 8 threads, one pipeline, one 512 x 32 SRAM
+ * Barrel-threaded protocol emulator: 4 threads, one pipeline, one 512 x 32 SRAM
  * macro for instructions, an SPI slave to program it. See design/isa.md.
  *
  * Pin map
@@ -44,7 +44,13 @@ module tt_um_adiz983 (
 
     // core and instruction memory
     wire [15:0] pins_out, dirs_out, od_out;
-    wire [15:0] pins_in = {3'b000, ui_in[7:3], uio_in};
+    // The protocol input pins are asynchronous to clk: two flip-flops before
+    // the core, so a pin that changes at a clock edge cannot upset it.
+    reg  [15:0] pins_meta, pins_in;
+    always @(posedge clk) begin
+        pins_meta <= {3'b000, ui_in[7:3], uio_in};
+        pins_in   <= pins_meta;
+    end
     wire        sram_men, sram_wen, sram_ren;
     wire [8:0]  sram_addr;
     wire [31:0] sram_din, sram_bm, sram_dout;
