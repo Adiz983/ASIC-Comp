@@ -51,6 +51,50 @@ class SpiSlave:
         return self.miso
 
 
+class SpiMaster:
+    """Mode 0 master for a slave thread. It drives MOSI (input pin 0), SCK (pin 1) and
+    CS_N (pin 2) and reads the slave's MISO from output pin 3. Every frame: CS_N low,
+    `setup` cycles, 8 clocks of `period` cycles (MOSI changes on the falling edge, MISO is
+    sampled on the rising edge), CS_N high for `gap` cycles. It also records the cycles in
+    which MISO changes while SCK is high, and in which the slave still drives MISO well
+    after CS_N went high (a slave on a shared bus must let go of the line)."""
+
+    def __init__(self, frames, start=200, period=160, setup=100, gap=200, miso=3):
+        self.frames, self.start, self.period, self.setup, self.miso = frames, start, period, setup, miso
+        self.length = setup + 8 * period + 40 + gap
+        self.rx, self.cur, self.nbits, self.rise_bit, self.glitch, self.stray = [], 0, 0, 0, [], []
+
+    def __call__(self, t, pins, dirs):
+        idle = 1 << 2                                    # CS_N high, SCK low, MOSI low
+        driven = (dirs >> self.miso) & 1
+        if t < self.start:
+            if driven:
+                self.stray.append(t)
+            return idle
+        n, r = divmod(t - self.start, self.length)
+        frame_end = self.setup + 8 * self.period + 40
+        if n >= len(self.frames) or r >= frame_end:
+            if driven and (n >= len(self.frames) or r >= frame_end + 80):
+                self.stray.append(t)
+            return idle
+        w = r - self.setup                               # cycles since the first clock window
+        if w < 0:
+            return (self.frames[n] >> 7) & 1             # CS_N low, first MOSI bit ready
+        if w >= 8 * self.period:
+            return 0                                     # CS_N still low, SCK low
+        i, phase = divmod(w, self.period)
+        sck = int(phase >= self.period // 2)
+        miso = (pins >> self.miso) & 1
+        if phase == self.period // 2:                    # rising edge: sample MISO
+            self.cur, self.nbits, self.rise_bit = (self.cur << 1) | miso, self.nbits + 1, miso
+            if self.nbits == 8:
+                self.rx.append(self.cur)
+                self.cur = self.nbits = 0
+        elif sck and miso != self.rise_bit:
+            self.glitch.append(t)
+        return ((self.frames[n] >> (7 - i)) & 1) | sck << 1
+
+
 class I2CSlave:
     """Open-drain bus: SDA = pin 0, SCL = pin 1 (od = pins that are open-drain).
     ACKs its address and data bytes, can stretch SCL after the address ACK, and
@@ -402,8 +446,21 @@ def irq_sync():
                 threads=[dict(set_count=1), dict(set_count=1, set_base=1, pc=5)])
 
 
+def spi_slave():
+    sent, reply = [0x3C, 0xA5, 0x96], [0xC3, 0x5A, 0x81]
+    master = SpiMaster(sent)
+
+    def check(res):
+        assert res["rxf"][0] == sent, f"slave received {[hex(b) for b in res['rxf'][0]]}"
+        assert master.rx == reply, f"master received {[hex(b) for b in master.rx]}"
+        assert not master.glitch, f"MISO changed while SCK was high, cycle {master.glitch[0]}"
+        assert not master.stray, f"MISO driven while CS_N was high, cycle {master.stray[0]}"
+    return dict(name="spi_slave", asm="spi_slave.asm", cycles=5600, peer=master, check=check,
+                threads=[dict(txf=reply, msb=True, word_bits=8, set_base=3, out_base=3, set_count=1)])
+
+
 FACTORIES = [uart_rx, spi, i2c_write, i2c_write_nack, i2c_read, i2c_read_nack,
-             ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync]
+             ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync, spi_slave]
 FACTORIES += [_crc_factory(algo, b"123456789", rtl=False) for algo in CRC_ALGOS]  # the TX FIFO is 4 deep on the chip
 FACTORIES += [_crc_factory(algo, bytes([0x12, 0xAB, 0xFF]), rtl=True) for algo in CRC_ALGOS]
 

@@ -219,6 +219,7 @@ direct check in `tools/pbscen.py`. The same scenarios run on the model and on th
 | `uart_tx.asm` | UART transmit, 8N1 | decoded like a 115200-baud receiver; three copies at once on three pins, one at half the baud rate |
 | `uart_rx.asm` | UART receive | two back-to-back frames from a sender at the nominal bit time, start edge off the slot grid |
 | `spi_master.asm` | SPI master, mode 0, MSB first | slave model: MOSI bits, 8 clocks, CS_N framing, SCK period, MISO shifted on falling edges |
+| `spi_slave.asm` | SPI slave, mode 0, MSB first | a master model that clocks three frames at 156 kHz: bytes received and sent, MISO stable while SCK is high, MISO released while CS_N is high |
 | `i2c_master_write.asm` | I2C write: START, address, data, STOP | open-drain slave that ACKs, stretches SCL for 600 cycles, and checks standard-mode timing; a wrong address gets a NACK |
 | `i2c_master_read.asm` | I2C read of one byte | the same slave answers a read; the master NACKs the byte and stops; a wrong address gets a NACK |
 | `ws2812.asm` | WS2812 LED strip driver | pulse decoder: 0 and 1 high times and bit period inside the datasheet windows, two LEDs decoded back to their colours |

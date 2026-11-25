@@ -11,7 +11,7 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    that shifts MISO on falling edges, an I2C slave that ACKs, NACKs, stretches
    the clock, answers reads, and checks standard-mode timing (SCL low and high
    times, START hold, STOP setup), a PS/2 device, a pulse generator, and decoders
-   for WS2812 bit timing and pulse trains. `python3 tools/pbsim.py` runs all 20
+   for WS2812 bit timing and pulse trains. `python3 tools/pbsim.py` runs all 21
    scenarios on the model: the protocol programs, an ALU/`mov`/jump demo, a
    two-thread IRQ hand-over, and the CRC program against four catalogue
    algorithms.
@@ -28,7 +28,7 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    RTL (`pb_core` with the real SRAM behavioural model) and compares the pin
    waveform with the model: same values, same spacing, one constant offset for
    the fixed pipeline latency (4 cycles). It covers a single UART and three
-   concurrent UARTs at two baud rates. `test/test_peers.py` runs 16 of the 20
+   concurrent UARTs at two baud rates. `test/test_peers.py` runs 17 of the 21
    scenarios on the RTL (the four 9-byte CRC catalogue runs are model-only,
    because the TX FIFO is 4 words deep; the RTL runs a 3-byte message per
    algorithm against the same reference). The peers react to the RTL's own pins
@@ -64,7 +64,7 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
 
 ```
 bash scripts/check.sh                       # everything below, with a summary
-python3 tools/pbsim.py                      # model self-checks and the 20 scenarios
+python3 tools/pbsim.py                      # model self-checks and the 21 scenarios
 cd test && make -B -f Makefile.core         # core RTL against the model
 cd test && make -B                          # chip over SPI, RTL
 cd test && make -B GATES=yes                # chip over SPI, gate level (after a GDS run)
@@ -76,8 +76,8 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 
 | Check | Result |
 |-------|--------|
-| Model self-checks (20 scenarios) | pass |
-| Core RTL against the model (UART, 3 UARTs, 25 random cases, 16 peer scenarios) | 4 of 4 tests pass |
+| Model self-checks (21 scenarios) | pass |
+| Core RTL against the model (UART, 3 UARTs, 25 random cases, 17 peer scenarios) | 4 of 4 tests pass |
 | Random cases at 300 (RTL against the model) | pass |
 | Chip over SPI, RTL | pass |
 | Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
