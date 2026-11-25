@@ -72,7 +72,7 @@ cd test && make -B GATES=yes                # chip over SPI, gate level (after a
 
 ## Status
 
-Commit `7084150` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions run.
+Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions run.
 
 | Check | Result |
 |-------|--------|
@@ -82,9 +82,9 @@ Commit `7084150` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 | Chip over SPI, RTL | pass |
 | Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
 | Precheck (CI) | 10 of 10 pass |
-| Hardening (CI `gds`) | pass, 24,407 cells, 32.2 % utilisation, 2 h 30 min |
-| Setup slack, slow / typical / fast corner | +4.0 / +14.4 / +20.4 ns |
-| Hold slack, slow / typical / fast corner | +0.64 / +0.27 / +0.06 ns |
+| Hardening (CI `gds`) | pass, 24,420 cells, 32.7 % utilisation, 2 h 59 min |
+| Setup slack, slow / typical / fast corner | +4.0 / +14.3 / +20.3 ns |
+| Hold slack, slow / typical / fast corner | +0.61 / +0.28 / +0.10 ns |
 
 ## Not done
 

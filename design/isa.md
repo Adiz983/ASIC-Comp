@@ -143,15 +143,15 @@ the `prog_*` port while run = 0. FIFOs are 4 words deep; unlike the model,
 ## Timing (25 MHz)
 
 The flow runs with `CLOCK_PERIOD` 40 ns, matching `clock_hz` 25 MHz in
-`info.yaml`. Hardening of commit `7084150` (see `flow_log.md`):
+`info.yaml`. Hardening of commit `6f256ee` (see `flow_log.md`):
 
 | Corner | Worst setup slack | Worst hold slack |
 |--------|-------------------|------------------|
-| slow (1.08 V, 125 C) | +4.0 ns | +0.64 ns |
-| typical (1.20 V, 25 C) | +14.4 ns | +0.27 ns |
-| fast (1.32 V, -40 C) | +20.4 ns | +0.06 ns |
+| slow (1.08 V, 125 C) | +4.0 ns | +0.61 ns |
+| typical (1.20 V, 25 C) | +14.3 ns | +0.28 ns |
+| fast (1.32 V, -40 C) | +20.3 ns | +0.10 ns |
 
-24,407 cells (excluding fill and tap), 32.2 % utilisation, 2,552 flip-flops.
+24,420 cells (excluding fill and tap), 32.7 % utilisation, 2,578 flip-flops.
 The slow-corner margin is about 10 % of the period, and the fast-corner hold
 margin is small, so re-run the flow after any RTL change. `decisions.md` records
 what it took to get here (thread count, clock period, two register stages, a
