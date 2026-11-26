@@ -166,6 +166,79 @@ class I2CSlave:
         return sda | scl << 1
 
 
+class I2CMaster:
+    """Standard-mode (100 kHz at 25 MHz) master for a target thread. SDA is input pin 0, SCL is
+    input pin 1. The chip's SDA is open drain on output pin 0 and pulls the line low when
+    dirs & ~pins has bit 0 set; the bus is the AND of the master and the chip.
+    steps: ('w', addr, [bytes]) a write, ('a', addr) an address byte only, ('r', addr, n) a
+    read of n bytes (the master ACKs all but the last). Steps are joined by STOP and START;
+    `restart` lists the step numbers that follow a repeated START instead. Records the ACK bits, the bytes read, and any
+    cycle in which the chip changed SDA while SCL was high."""
+
+    P = 250                                              # cycles per SCL period (10 us)
+
+    def __init__(self, steps, restart=()):
+        self.sda, self.scl, self.samples = [], [], {}
+        self.acks, self.rx, self.glitch, self.cur, self.nbits = [], [], [], 0, 0
+        self.prev_low = 0
+        h = self.P // 2
+
+        def hold(n, sda, scl):
+            self.sda.extend([sda] * n)
+            self.scl.extend([scl] * n)
+
+        def bit(master_bit, kind):                       # one clock; kind: None, 'ack' or 'data'
+            hold(h, master_bit, 0)
+            if kind:
+                self.samples[len(self.sda) + h // 2] = kind
+            hold(h, master_bit, 1)
+
+        hold(300, 1, 1)                                  # bus free
+        for i, step in enumerate(steps):
+            if i in restart:                             # repeated START
+                hold(h, 1, 0)
+                hold(h, 1, 1)
+            hold(h, 0, 1)                                # START: SDA falls while SCL is high
+            kind, addr = step[0], step[1]
+            byte = addr << 1 | (kind == 'r')
+            for k in range(8):
+                bit((byte >> (7 - k)) & 1, None)
+            bit(1, 'ack')                                # the target ACKs the address
+            if kind == 'w':
+                for b in step[2]:
+                    for k in range(8):
+                        bit((b >> (7 - k)) & 1, None)
+                    bit(1, 'ack')
+            elif kind == 'r':
+                for j in range(step[2]):
+                    for k in range(8):
+                        bit(1, 'data')                   # the target drives SDA
+                    bit(0 if j < step[2] - 1 else 1, None)
+            if i + 1 not in restart:                     # STOP
+                hold(h, 0, 0)
+                hold(h, 0, 1)
+                hold(h, 1, 1)
+                hold(300, 1, 1)
+
+    def __call__(self, t, pins, dirs):
+        m_sda, m_scl = (self.sda[t], self.scl[t]) if t < len(self.sda) else (1, 1)
+        low = (dirs & ~pins) & 1                         # the chip pulls SDA low
+        if low != self.prev_low and m_scl:
+            self.glitch.append(t)
+        self.prev_low = low
+        bus = m_sda & (0 if low else 1)
+        kind = self.samples.get(t)
+        if kind == 'ack':
+            self.acks.append(bus)
+        elif kind == 'data':
+            self.cur, self.nbits = (self.cur << 1) | bus, self.nbits + 1
+            if self.nbits == 8:
+                self.rx.append(self.cur)
+                self.cur = self.nbits = 0
+        self.last_low = low
+        return bus | m_scl << 1
+
+
 class Ps2Device:
     """Open loop PS/2 device: clock = input pin 1, data = input pin 0. Data changes
     while the clock is high; the host samples on the falling edge."""
@@ -459,8 +532,45 @@ def spi_slave():
                 threads=[dict(txf=reply, msb=True, word_bits=8, set_base=3, out_base=3, set_count=1)])
 
 
+def _i2c_target(name, steps, check_extra, txf=(), restart=()):
+    master = I2CMaster(steps, restart)
+    cycles = len(master.sda) + 100
+
+    def check(res):
+        check_extra(master, res)
+        assert not master.glitch, f"the target changed SDA while SCL was high, cycle {master.glitch[0]}"
+        assert not master.last_low, "the target still holds SDA low at the end"
+    return dict(name=name, asm="i2c_target.asm", cycles=cycles, peer=master, check=check,
+                threads=[dict(txf=list(txf), msb=True, word_bits=8, set_count=1)])
+
+
+def i2c_target_write():
+    def extra(m, res):
+        assert res["rxf"][0] == [0x12, 0xAB], f"target received {[hex(b) for b in res['rxf'][0]]}"
+        assert m.acks == [0, 0, 0], f"ACK bits {m.acks}"
+    return _i2c_target("i2c_target_write", [('w', 0x3A, [0x12, 0xAB])], extra)
+
+
+def i2c_target_read():
+    def extra(m, res):
+        assert res["rxf"][0] == [0x05, 0x66], f"target received {[hex(b) for b in res['rxf'][0]]}"
+        assert m.rx == [0xC3, 0x5A], f"master read {[hex(b) for b in m.rx]}"
+        assert m.acks == [0, 0, 0, 0, 0], f"ACK bits {m.acks}"
+    # write, repeated START, read two bytes (NACK on the last), STOP, then another write
+    return _i2c_target("i2c_target_read", [('w', 0x3A, [0x05]), ('r', 0x3A, 2), ('w', 0x3A, [0x66])], extra,
+                       txf=[0xC3, 0x5A], restart={1})
+
+
+def i2c_target_nack():
+    def extra(m, res):
+        assert res["rxf"][0] == [0x77], f"target received {[hex(b) for b in res['rxf'][0]]}"
+        assert m.acks == [1, 0, 0], f"ACK bits {m.acks}"
+    return _i2c_target("i2c_target_nack", [('a', 0x11), ('w', 0x3A, [0x77])], extra)
+
+
 FACTORIES = [uart_rx, spi, i2c_write, i2c_write_nack, i2c_read, i2c_read_nack,
-             ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync, spi_slave]
+             ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync, spi_slave,
+             i2c_target_write, i2c_target_read, i2c_target_nack]
 FACTORIES += [_crc_factory(algo, b"123456789", rtl=False) for algo in CRC_ALGOS]  # the TX FIFO is 4 deep on the chip
 FACTORIES += [_crc_factory(algo, bytes([0x12, 0xAB, 0xFF]), rtl=True) for algo in CRC_ALGOS]
 

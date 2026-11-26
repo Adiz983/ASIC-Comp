@@ -222,6 +222,7 @@ direct check in `tools/pbscen.py`. The same scenarios run on the model and on th
 | `spi_slave.asm` | SPI slave, mode 0, MSB first | a master model that clocks three frames at 156 kHz: bytes received and sent, MISO stable while SCK is high, MISO released while CS_N is high |
 | `i2c_master_write.asm` | I2C write: START, address, data, STOP | open-drain slave that ACKs, stretches SCL for 600 cycles, and checks standard-mode timing; a wrong address gets a NACK |
 | `i2c_master_read.asm` | I2C read of one byte | the same slave answers a read; the master NACKs the byte and stops; a wrong address gets a NACK |
+| `i2c_target.asm` | I2C target at address 0x3A: write (bytes to the RX FIFO), read (bytes from the TX FIFO), repeated START, STOP, no ACK for another address | a master model at 100 kHz: ACK bits, bytes written and read, SDA never changed while SCL is high, SDA released at the end; three scenarios (write, write then read after a repeated START and another write after the STOP, wrong address then write) |
 | `ws2812.asm` | WS2812 LED strip driver | pulse decoder: 0 and 1 high times and bit period inside the datasheet windows, two LEDs decoded back to their colours |
 | `ps2_rx.asm` | PS/2 receive (device to host) | device model sends two frames at 15.6 kHz; start, data, odd parity and stop are returned |
 | `pulse_width.asm` | measures how long a pulse stays high (a small logic analyzer) | three pulses of 100, 777 and 3000 cycles measured within 24 cycles |

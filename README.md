@@ -22,7 +22,7 @@ slow corner); details in `design/isa.md` and `flow_log.md`.
 | `tools/pbsim.py` | assembler and cycle-level reference model with protocol self-checks |
 | `tools/pbrand.py` | constrained-random program generator |
 | `tools/pbscen.py` | peer models (UART, SPI, I2C, PS/2, ...) and protocol checks, shared by the model and RTL tests |
-| `programs/` | example programs: UART TX/RX, SPI master and slave, I2C master write and read, WS2812 LEDs, PS/2 receive, pulse-width capture, pulse-train generator, CRC over bytes, ALU demo, IRQ hand-over between two threads |
+| `programs/` | example programs: UART TX/RX, SPI master and slave, I2C master write and read, I2C target, WS2812 LEDs, PS/2 receive, pulse-width capture, pulse-train generator, CRC over bytes, ALU demo, IRQ hand-over between two threads |
 | `src/` | RTL: `pb_exec` (instruction logic), `pb_core` (threads, pipeline), `pb_fifo`, `pb_host` (SPI), `project.v` (top) |
 | `test/` | cocotb tests: core against the model, chip over SPI |
 | `docs/info.md` | datasheet text |
