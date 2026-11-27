@@ -239,6 +239,106 @@ class I2CMaster:
         return bus | m_scl << 1
 
 
+def crc8_maxim(data):
+    """Dallas/Maxim CRC-8 (polynomial 0x31, reflected 0x8C), bit by bit."""
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8C if crc & 1 else crc >> 1
+    return crc
+
+
+assert crc8_maxim(b"123456789") == 0xA1                  # catalogue check value of CRC-8/MAXIM-DOW
+
+
+class OneWireDevice:
+    """A 1-Wire device on DQ: input pin 0, open drain on output pin 0 (the chip pulls the line low
+    when dirs & ~pins has bit 0 set). It answers a reset with a presence pulse (30 us after the
+    release, 120 us long), reads a command byte (sampling 30 us after each falling edge) and, for
+    Read ROM (0x33), sends `rom` LSB first (a 0 is a 30 us low pulse from the falling edge).
+    present=False models a bus with only a pull-up. It records timing violations of the master:
+    reset low under 480 us, write-1 or read low pulse outside 1-15 us, write-0 low outside 60-120 us,
+    a slot shorter than 60 us."""
+
+    US = 25                                              # cycles per microsecond at 25 MHz
+
+    def __init__(self, rom, present=True):
+        self.present = present
+        self.bits = [(b >> i) & 1 for b in rom for i in range(8)]
+        self.prev_low, self.fall, self.prev_fall = 0, None, None
+        self.drive_until, self.presence_at, self.sample_at = -1, None, None
+        self.state, self.cmd, self.nbits, self.pos = "idle", 0, 0, 0
+        self.resets, self.cmds, self.violations = 0, [], []
+        self.slot_low = self.slot_bit = self.pending_state = None
+
+    def check_write(self, t):
+        # a write slot is judged once both its low time and the sampled bit are known
+        if self.slot_low is None or self.slot_bit is None:
+            return
+        ok = 1 <= self.slot_low <= 15 if self.slot_bit == 1 else 60 <= self.slot_low <= 120
+        if not ok:
+            self.violations.append(f"write-{self.slot_bit} low pulse of {self.slot_low:.1f} us at cycle {t}")
+        self.slot_low = self.slot_bit = None
+
+    def __call__(self, t, pins, dirs):
+        us = self.US
+        m_low = (dirs & ~pins) & 1
+        bus = 0 if (m_low or t < self.drive_until) else 1
+        if not self.present:
+            return bus
+        if m_low and not self.prev_low:                  # the master pulls DQ low
+            if self.prev_fall is not None and t - self.prev_fall < 60 * us and self.state in ("cmd", "rom"):
+                self.violations.append(f"slot of {(t - self.prev_fall) / us:.1f} us at cycle {t}")
+            self.fall = t
+            if self.state == "cmd":
+                self.sample_at = t + 30 * us
+                self.slot_low = self.slot_bit = None
+            elif self.state == "rom" and self.pos < len(self.bits):
+                bit = self.bits[self.pos]
+                self.pos += 1
+                if bit == 0:
+                    self.drive_until = t + 30 * us
+        elif not m_low and self.prev_low:                # the master releases DQ
+            low = (t - self.fall) / us
+            if low >= 400:                               # reset pulse
+                if low < 480:
+                    self.violations.append(f"reset low only {low:.0f} us")
+                self.resets += 1
+                self.presence_at = t + 30 * us
+                self.state, self.cmd, self.nbits, self.pos, self.prev_fall = "cmd", 0, 0, 0, None
+                self.pending_state = None
+            elif self.state == "rom":
+                if not 1 <= low <= 15:
+                    self.violations.append(f"read slot low pulse of {low:.1f} us at cycle {t}")
+            elif self.state == "cmd":
+                self.slot_low = low
+                self.check_write(t)
+                if self.pending_state:
+                    self.state, self.pending_state = self.pending_state, None
+        if self.presence_at is not None and t == self.presence_at:
+            self.drive_until, self.presence_at = t + 120 * us, None
+        if self.sample_at is not None and t == self.sample_at:
+            bit = bus                                    # the device is not driving here
+            self.slot_bit = bit
+            self.check_write(t)
+            self.cmd |= bit << self.nbits
+            self.nbits += 1
+            self.sample_at = None
+            if self.nbits == 8:
+                self.cmds.append(self.cmd)
+                self.pos = 0
+                nxt = "rom" if self.cmd == 0x33 else "idle"
+                if m_low:
+                    self.pending_state = nxt             # the last write slot is still running
+                else:
+                    self.state = nxt
+        if m_low and not self.prev_low:
+            self.prev_fall = t
+        self.prev_low = m_low
+        return bus
+
+
 class Ps2Device:
     """Open loop PS/2 device: clock = input pin 1, data = input pin 0. Data changes
     while the clock is high; the host samples on the falling edge."""
@@ -568,9 +668,48 @@ def i2c_target_nack():
     return _i2c_target("i2c_target_nack", [('a', 0x11), ('w', 0x3A, [0x77])], extra)
 
 
+def _onewire(name, rom, present, check_extra, cycles):
+    dev = OneWireDevice(rom, present)
+
+    def check(res):
+        check_extra(dev, res)
+        assert not dev.violations, f"1-Wire timing: {dev.violations[0]}"
+    return dict(name=name, asm="onewire_master.asm", cycles=cycles, peer=dev, check=check,
+                threads=[dict(txf=[0x33, 8], word_bits=8, set_count=1, crc_poly=0x8C, crc_width=8, crc_ref=True)])
+
+
+_ROM7 = [0x28, 0x4C, 0x10, 0x7B, 0x05, 0x00, 0x00]
+
+
+def onewire_read_rom():
+    rom = _ROM7 + [crc8_maxim(_ROM7)]
+
+    def extra(d, res):
+        assert d.resets == 1 and d.cmds == [0x33], f"device saw {d.resets} resets, commands {d.cmds}"
+        assert res["rxf"][0] == rom + [0], f"host got {[hex(b) for b in res['rxf'][0]]}"
+    return _onewire("onewire_read_rom", rom, True, extra, 150000)
+
+
+def onewire_bad_crc():
+    rom = _ROM7 + [crc8_maxim(_ROM7) ^ 0x10]             # one bit of the CRC byte is wrong
+
+    def extra(d, res):
+        assert res["rxf"][0] == rom + [crc8_maxim(rom)], f"host got {[hex(b) for b in res['rxf'][0]]}"
+        assert crc8_maxim(rom) != 0
+    return _onewire("onewire_bad_crc", rom, True, extra, 150000)
+
+
+def onewire_absent():
+    def extra(d, res):
+        assert res["rxf"][0] == [0xFFFFFFFF], f"host got {[hex(b) for b in res['rxf'][0]]}"
+        assert d.resets == 0
+    return _onewire("onewire_absent", _ROM7 + [0], False, extra, 40000)
+
+
 FACTORIES = [uart_rx, spi, i2c_write, i2c_write_nack, i2c_read, i2c_read_nack,
              ws2812, ps2, pulse_width, pulse_train, alu_demo, irq_sync, spi_slave,
-             i2c_target_write, i2c_target_read, i2c_target_nack]
+             i2c_target_write, i2c_target_read, i2c_target_nack,
+             onewire_read_rom, onewire_bad_crc, onewire_absent]
 FACTORIES += [_crc_factory(algo, b"123456789", rtl=False) for algo in CRC_ALGOS]  # the TX FIFO is 4 deep on the chip
 FACTORIES += [_crc_factory(algo, bytes([0x12, 0xAB, 0xFF]), rtl=True) for algo in CRC_ALGOS]
 
