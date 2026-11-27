@@ -13,6 +13,31 @@ Entry for the Jane Street protocol emulator ASIC competition
 Hardened at 25 MHz with timing met in all three corners (worst setup slack +4.0 ns,
 slow corner); details in `design/isa.md` and `flow_log.md`.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    host["Host (RP2350 on the demo board)"] -->|"SPI, mode 0"| hostif["pb_host: 56-clock frames"]
+    hostif --> regs["Per-thread registers, slot table, TX/RX FIFOs"]
+    hostif --> sram["Instruction SRAM, 512 x 32 (IHP macro)"]
+    regs --> issue["Issue: the slot table picks a thread"]
+    issue -->|"pc"| sram
+    sram -->|"instruction"| ir["Instruction register"]
+    ir --> exec["Execute (pb_exec): ALU, shifter, CRC unit"]
+    regs -->|"thread state"| exec
+    exec -->|"results"| regs
+    exec --> pins["Pin values, directions, open-drain mask"]
+    pins --> outpads["Protocol pads: uio[7:0], uo[6:0]"]
+    inpads["Protocol input pads: uio[7:0], ui[7:3]"] --> sync["Two-flop synchroniser"]
+    sync --> exec
+```
+
+One slot-table entry per clock picks the thread that issues. A thread may issue at most once in
+four clocks, so the pipeline needs no hazard logic and every thread runs with exact timing. The
+chip is built with four threads. Details: `design/isa.md`.
+
+## Repository layout
+
 | Path | What |
 |------|------|
 | `design/isa.md` | instruction set, CRC unit, timing rules, pipeline, host interface, pin map, register map |
@@ -21,11 +46,25 @@ slow corner); details in `design/isa.md` and `flow_log.md`.
 | `flow_log.md` | every hardening run: cells, utilisation, timing, precheck |
 | `tools/pbsim.py` | assembler and cycle-level reference model with protocol self-checks |
 | `tools/pbrand.py` | constrained-random program generator |
+| `tools/pbinputs.py` | input timelines and the shift search for the changing-input random test |
 | `tools/pbscen.py` | peer models (UART, SPI, I2C, PS/2, ...) and protocol checks, shared by the model and RTL tests |
 | `programs/` | example programs: UART TX/RX, SPI master and slave, I2C master write and read, I2C target, 1-Wire master, WS2812 LEDs, PS/2 receive, pulse-width capture, pulse-train generator, CRC over bytes, ALU demo, IRQ hand-over between two threads |
 | `src/` | RTL: `pb_exec` (instruction logic), `pb_core` (threads, pipeline), `pb_fifo`, `pb_host` (SPI), `project.v` (top) |
-| `test/` | cocotb tests: core against the model, chip over SPI |
+| `test/` | cocotb tests: core against the model (UART, random programs with constant and changing inputs, protocol scenarios), FIFO behaviour, chip over SPI and gate level; see `test/README.md` |
 | `docs/info.md` | datasheet text |
+
+## Putting a program on the chip
+
+1. Assemble it. `python3 tools/pbsim.py programs/uart_tx.asm` prints one 32-bit word per line;
+   `python3 tools/pbsim.py prog.asm 64` places the program at word 64, so several programs can
+   share the instruction memory.
+2. Send it over the host SPI port (frame format and register map in `design/isa.md`): write the
+   words to program memory while `run` is 0, fill the slot table, set each thread's
+   configuration and start address, queue words in the TX FIFOs, then set `run`.
+   `test/test.py` does exactly this through the chip's pins (a UART transmitter and a receiver)
+   and is the reference for the sequence.
+3. The chip loses its state whenever the design is deselected, so load the program again after
+   it is selected.
 
 ## Quick start
 
