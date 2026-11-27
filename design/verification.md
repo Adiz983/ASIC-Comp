@@ -59,6 +59,13 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    fails if any of them has a violation. The post-route reports are uploaded as
    an artifact (`timing-reports`) even when the flow fails; the timing numbers in
    `isa.md` come from there.
+10. **Changing inputs and FIFOs.** `test/test_inputs.py` repeats the random programs with input
+    pins that change at random times and compares cycle by cycle. The RTL looks at the pins a
+    fixed number of cycles after the model does, so the model is given the same inputs shifted
+    by that amount; the shift is searched for in every case, and one shift has to fit all of
+    them. `test/test_fifo.py` tests the 4-word FIFOs directly on the RTL: a full RX FIFO stalls
+    `push` and nothing is lost, words come out in order whatever the drain timing, two threads'
+    FIFOs are independent, and the TX FIFO feeds `pull` in order.
 
 ## Commands
 
@@ -77,7 +84,7 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 | Check | Result |
 |-------|--------|
 | Model self-checks (27 scenarios) | pass |
-| Core RTL against the model (UART, 3 UARTs, 25 random cases, 23 peer scenarios) | 4 of 4 tests pass |
+| Core RTL against the model, and FIFO checks (UART, 3 UARTs, 25 random cases, 40 random cases with changing inputs, FIFO tests, 23 peer scenarios) | 9 of 9 tests pass |
 | Random cases at 300 (RTL against the model) | pass |
 | Chip over SPI, RTL | pass |
 | Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
@@ -89,11 +96,11 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 ## Not done
 
 - Formal verification (no properties written yet).
-- Cycle-exact RTL-vs-model comparison covers programs without changing inputs.
-  For programs that read changing pins, the RTL is checked at protocol level
-  (see above), because the RTL samples pins five cycles after the model.
-- The random programs do not use `push`, and do not fill or drain the FIFOs
-  (the model's FIFOs are unbounded, the RTL's are 4 deep).
+- Programs with changing inputs are compared cycle by cycle at core level only. The chip adds a
+  two-cycle input synchroniser that only the chip-level test sees, so closed-loop peers are
+  checked at protocol level.
+- The random programs do not use `push`. FIFO behaviour is tested directly on the RTL (item 10),
+  not against the model, whose FIFOs are unbounded.
 - The gate-level run covers only the chip-level SPI test.
 - I2C repeated START and multi-byte transfers.
 

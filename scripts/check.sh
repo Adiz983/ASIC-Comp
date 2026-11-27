@@ -22,7 +22,7 @@ check() {   # name, directory, pass pattern, command...
 }
 
 check "1 model self-checks" . "selftest passed" python3 tools/pbsim.py
-check "2 core RTL vs model (UART, 3 UARTs, random)" test "FAIL=0" make -B -f Makefile.core
+check "2 core RTL vs model (UART, random, inputs, FIFOs, peers)" test "FAIL=0" make -B -f Makefile.core
 check "3 chip top level over SPI (RTL)" test "FAIL=0" make -B
 
 echo
