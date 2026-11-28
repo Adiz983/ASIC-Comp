@@ -93,9 +93,10 @@ ISR start at 0.
   `I2CSlave` in `tools/pbscen.py`).
 - **IRQ flags (8 bits, shared by all threads):** `irq set/clear` and `wait ... irq`
   signal between threads. The host can overwrite all eight.
-- **FIFO flush:** the host clears a thread's TX/RX FIFOs. After a NACK the
-  I2C program stops, but words still queued would start a new transaction, so
-  the host flushes the TX FIFO when it sees a NACK.
+- **FIFO flush:** the only flush is the soft reset (host register 0, bit 1), which clears every
+  thread's FIFOs together with the rest of the thread state. After a NACK the I2C master
+  program stops, but words still queued would start a new transaction, so the host does a
+  soft reset and queues the words again.
 
 ## RTL core (`src/pb_*.v`)
 
@@ -124,7 +125,7 @@ Closed-loop peers are therefore checked at protocol level, not cycle by cycle.
 
 | Host register | Contents |
 |---------------|----------|
-| 0 | bit 0 run, bit 1 soft reset (clears all thread state, FIFOs, pins/dirs and IRQ flags; keeps configuration and the slot table) |
+| 0 | bit 0 run, bit 1 soft reset (clears all thread state, FIFOs, pins/dirs and IRQ flags and sets every start address back to 0; keeps the other configuration and the slot table) |
 | 1 | `[15:0]` od |
 | 2 | slot table entry: `[7:4]` index, `[3:0]` value (bit 3 = idle, `[2:0]` thread). All entries reset to idle |
 | 4 | `[7:0]` div (per thread) |
@@ -189,6 +190,10 @@ A write takes effect after the 56th clock. Reads return data in the last 32
 clocks; reading the RX FIFO pops it after the 56th clock. Status read: bit 0 =
 TX FIFO full, bit 1 = RX FIFO empty, for the selected thread. ID read:
 `0x50424D31`.
+
+`tools/pbhost.py` builds these frames (a frame is exactly 7 bytes, so it is one SPI transfer
+on the RP2350) and has a small driver class for MicroPython; `test/test_host.py` runs its
+frames against the RTL.
 
 ## Assembler syntax
 

@@ -47,6 +47,7 @@ chip is built with four threads. Details: `design/isa.md`.
 | `tools/pbsim.py` | assembler and cycle-level reference model with protocol self-checks |
 | `tools/pbrand.py` | constrained-random program generator |
 | `tools/pbinputs.py` | input timelines and the shift search for the changing-input random test |
+| `tools/pbhost.py` | host driver for the SPI port: builds the frames, driver class for the board (MicroPython) |
 | `tools/pbscen.py` | peer models (UART, SPI, I2C, PS/2, ...) and protocol checks, shared by the model and RTL tests |
 | `programs/` | example programs: UART TX/RX, SPI master and slave, I2C master write and read, I2C target, 1-Wire master, WS2812 LEDs, PS/2 receive, pulse-width capture, pulse-train generator, CRC over bytes, ALU demo, IRQ hand-over between two threads |
 | `src/` | RTL: `pb_exec` (instruction logic), `pb_core` (threads, pipeline), `pb_fifo`, `pb_host` (SPI), `project.v` (top) |
@@ -61,8 +62,10 @@ chip is built with four threads. Details: `design/isa.md`.
 2. Send it over the host SPI port (frame format and register map in `design/isa.md`): write the
    words to program memory while `run` is 0, fill the slot table, set each thread's
    configuration and start address, queue words in the TX FIFOs, then set `run`.
-   `test/test.py` does exactly this through the chip's pins (a UART transmitter and a receiver)
-   and is the reference for the sequence.
+   `tools/pbhost.py` builds the frames and has a small driver class for the board's MicroPython
+   (`host.load_program(...)`, `host.set_slots(...)`, `host.configure_thread(...)`, `host.run()`);
+   `test/test_host.py` runs its frames against the RTL through the chip's pins (a UART
+   transmitter and a receiver).
 3. The chip loses its state whenever the design is deselected, so load the program again after
    it is selected.
 

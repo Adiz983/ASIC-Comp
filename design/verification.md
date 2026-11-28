@@ -66,6 +66,11 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
     them. `test/test_fifo.py` tests the 4-word FIFOs directly on the RTL: a full RX FIFO stalls
     `push` and nothing is lost, words come out in order whatever the drain timing, two threads'
     FIFOs are independent, and the TX FIFO feeds `pull` in order.
+11. **Host driver.** `tools/pbhost.py` builds the SPI frames. Its self-test (`python3
+    tools/pbhost.py`) checks them against the bit stream `test/test.py` shifts out and against
+    register images worked out by hand from the register map. `test/test_host.py` then runs the
+    UART loopback through the chip's pins using only the driver's frames, and checks a soft reset,
+    so the driver is tested against the RTL, not against a copy of the host logic.
 
 ## Commands
 
@@ -87,6 +92,7 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 | Core RTL against the model, and FIFO checks (UART, 3 UARTs, 25 random cases, 40 random cases with changing inputs, FIFO tests, 23 peer scenarios) | 9 of 9 tests pass |
 | Random cases at 300 (RTL against the model) | pass |
 | Chip over SPI, RTL | pass |
+| Host driver frames over the chip's pins, RTL (`test_host.py`) and driver self-test | pass |
 | Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
 | Precheck (CI) | 10 of 10 pass |
 | Hardening (CI `gds`) | pass, 24,420 cells, 32.7 % utilisation, 2 h 59 min |
