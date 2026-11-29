@@ -8,3 +8,7 @@
 | 2026-11 | ISA v1 (mov, ALU, IRQ flags, CRC unit): model, RTL, scenarios, extension of the random generator | Ran the self-checks and the RTL-vs-model tests ourselves; mutation-tested the scenarios and the generator (breaking the CRC polynomial or the bit reverse changes the random waveforms) |
 | 2026-11 | Reading hardening failures (CI logs and STA reports) and choosing fixes: 4 threads, 40 ns clock, two register stages, setup margin | Every change re-ran check.sh and a full GDS run; one proposed fix (a CRC rewrite) was dropped when the path data contradicted it; the timing numbers come from the CI artifact |
 | 2026-11 | Documentation pass for ISA v1 (isa.md, verification.md, README, datasheet text) | Checked the numbers against the CI summary, the STA reports and the test output |
+| 2026-11 | SPI slave, I2C target and 1-Wire master: programs, peer models, scenarios | Mutation-tested on the model (8, 14 and 12 broken versions); we ran them on the RTL. Mutation tests and first runs showed bugs in our own checks, which were fixed |
+| 2026-11 | Verification depth: random programs with changing inputs, FIFO tests, host driver and its tests | Each test was shown to fail on a deliberately broken RTL or driver; we ran all of them |
+| 2026-11 | WRITEUP.md, README and test documentation | We read and corrected the text; the numbers come from the CI artifacts |
+| 2026-11 | A separate attempt at the RTL (`a174cae`; commit authored by Claude) | Not used: closed without merging; the design on main is the model-first one in WRITEUP.md |

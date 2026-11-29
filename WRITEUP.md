@@ -147,6 +147,8 @@ so a rewrite was written, proved equivalent in Python, and not applied), and quo
 by testing the scripts. The timing numbers in this document come from the CI artifacts, not from the assistant.
 `design/ai_usage.md` has the dated log.
 
+For the record, the history contains a commit that was authored by Claude and is not part of the design on `main`: `a174cae` (2026-11-19, "Add RTL v0: 8-thread barrel core, host SPI port, tests and docs") on the branch `rtl-v0`. It is a separate attempt at the RTL that we did not use (pull request #1 was closed without merging); the design here comes from the model-first process described above.
+
 ## 7. Reproduce
 
 ```
