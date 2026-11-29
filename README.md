@@ -13,6 +13,8 @@ Entry for the Jane Street protocol emulator ASIC competition
 Hardened at 25 MHz with timing met in all three corners (worst setup slack +4.0 ns,
 slow corner); details in `design/isa.md` and `flow_log.md`.
 
+**Start with `WRITEUP.md`**: what the chip is and can do, how it was verified and hardened, and how AI was used.
+
 ## Architecture
 
 ```mermaid
