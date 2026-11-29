@@ -1,47 +1,40 @@
-# Sample testbench for a Tiny Tapeout project
+# Tests
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
+Everything runs with cocotb and Icarus Verilog. From the repository root, `bash scripts/check.sh`
+runs all of it and prints a summary.
 
-## Setting up
+## Core level: `pb_core` against the Python model
 
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_adiz983` with your module name.
-
-## How to run
-
-To run the RTL simulation:
-
-```sh
-make -B
+```
+cd test && make -B -f Makefile.core
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
+Testbench `tb_core.v` (the core and the IHP SRAM behavioural model), helpers in `pbtb.py`
+(reset, host registers, waveform comparison with one constant pipeline offset).
 
-Then run:
+| File | What it checks |
+|------|----------------|
+| `test_core.py` | UART transmit alone, and three UARTs at once, cycle by cycle against the model |
+| `test_random.py` | random multi-thread programs with constant inputs (`PB_RANDOM_CASES=300` for a longer run) |
+| `test_inputs.py` | the same programs with input pins that change at random times (`PB_INPUT_CASES`) |
+| `test_peers.py` | every protocol scenario in `tools/pbscen.py`, with the peer model reacting to the RTL's pins |
+| `test_fifo.py` | RX and TX FIFO behaviour: a full FIFO stalls `push`, order, two threads independent |
 
-```sh
-make -B GATES=yes
+## Chip level: the real pins
+
+```
+cd test && make -B              # RTL
+cd test && make -B GATES=yes    # gate level
 ```
 
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
+`test.py` programs the chip over SPI through `ui_in` / `uio_in`: a UART transmitter on thread 0
+and a receiver on thread 1 share protocol pin 0, so the receiver hears the transmitter, and the
+received byte is read back over SPI. For the gate-level run, first harden the design and copy
+`../runs/wokwi/results/final/verilog/gl/tt_um_adiz983.v` to `test/gate_level_netlist.v` (the CI
+does this). `sram_model/` holds the IHP behavioural SRAM models, unmodified (Apache-2.0).
 
-```sh
-make -B FST=
+## Waveforms
+
 ```
-
-This will generate `tb.vcd` instead of `tb.fst`.
-
-## How to view the waveform file
-
-Using GTKWave
-
-```sh
-gtkwave tb.fst tb.gtkw
-```
-
-Using Surfer
-
-```sh
-surfer tb.fst
+gtkwave tb.fst tb.gtkw        # or: surfer tb.fst
 ```

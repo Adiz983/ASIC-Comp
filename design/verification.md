@@ -11,7 +11,7 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    that shifts MISO on falling edges, an I2C slave that ACKs, NACKs, stretches
    the clock, answers reads, and checks standard-mode timing (SCL low and high
    times, START hold, STOP setup), a PS/2 device, a pulse generator, and decoders
-   for WS2812 bit timing and pulse trains. `python3 tools/pbsim.py` runs all 20
+   for WS2812 bit timing and pulse trains. `python3 tools/pbsim.py` runs all 27
    scenarios on the model: the protocol programs, an ALU/`mov`/jump demo, a
    two-thread IRQ hand-over, and the CRC program against four catalogue
    algorithms.
@@ -28,7 +28,7 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    RTL (`pb_core` with the real SRAM behavioural model) and compares the pin
    waveform with the model: same values, same spacing, one constant offset for
    the fixed pipeline latency (4 cycles). It covers a single UART and three
-   concurrent UARTs at two baud rates. `test/test_peers.py` runs 16 of the 20
+   concurrent UARTs at two baud rates. `test/test_peers.py` runs 23 of the 27
    scenarios on the RTL (the four 9-byte CRC catalogue runs are model-only,
    because the TX FIFO is 4 words deep; the RTL runs a 3-byte message per
    algorithm against the same reference). The peers react to the RTL's own pins
@@ -59,12 +59,24 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
    fails if any of them has a violation. The post-route reports are uploaded as
    an artifact (`timing-reports`) even when the flow fails; the timing numbers in
    `isa.md` come from there.
+10. **Changing inputs and FIFOs.** `test/test_inputs.py` repeats the random programs with input
+    pins that change at random times and compares cycle by cycle. The RTL looks at the pins a
+    fixed number of cycles after the model does, so the model is given the same inputs shifted
+    by that amount; the shift is searched for in every case, and one shift has to fit all of
+    them. `test/test_fifo.py` tests the 4-word FIFOs directly on the RTL: a full RX FIFO stalls
+    `push` and nothing is lost, words come out in order whatever the drain timing, two threads'
+    FIFOs are independent, and the TX FIFO feeds `pull` in order.
+11. **Host driver.** `tools/pbhost.py` builds the SPI frames. Its self-test (`python3
+    tools/pbhost.py`) checks them against the bit stream `test/test.py` shifts out and against
+    register images worked out by hand from the register map. `test/test_host.py` then runs the
+    UART loopback through the chip's pins using only the driver's frames, and checks a soft reset,
+    so the driver is tested against the RTL, not against a copy of the host logic.
 
 ## Commands
 
 ```
 bash scripts/check.sh                       # everything below, with a summary
-python3 tools/pbsim.py                      # model self-checks and the 20 scenarios
+python3 tools/pbsim.py                      # model self-checks and the 27 scenarios
 cd test && make -B -f Makefile.core         # core RTL against the model
 cd test && make -B                          # chip over SPI, RTL
 cd test && make -B GATES=yes                # chip over SPI, gate level (after a GDS run)
@@ -76,10 +88,11 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 
 | Check | Result |
 |-------|--------|
-| Model self-checks (20 scenarios) | pass |
-| Core RTL against the model (UART, 3 UARTs, 25 random cases, 16 peer scenarios) | 4 of 4 tests pass |
+| Model self-checks (27 scenarios) | pass |
+| Core RTL against the model, and FIFO checks (UART, 3 UARTs, 25 random cases, 40 random cases with changing inputs, FIFO tests, 23 peer scenarios) | 9 of 9 tests pass |
 | Random cases at 300 (RTL against the model) | pass |
 | Chip over SPI, RTL | pass |
+| Host driver frames over the chip's pins, RTL (`test_host.py`) and driver self-test | pass |
 | Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
 | Precheck (CI) | 10 of 10 pass |
 | Hardening (CI `gds`) | pass, 24,420 cells, 32.7 % utilisation, 2 h 59 min |
@@ -89,11 +102,11 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 ## Not done
 
 - Formal verification (no properties written yet).
-- Cycle-exact RTL-vs-model comparison covers programs without changing inputs.
-  For programs that read changing pins, the RTL is checked at protocol level
-  (see above), because the RTL samples pins five cycles after the model.
-- The random programs do not use `push`, and do not fill or drain the FIFOs
-  (the model's FIFOs are unbounded, the RTL's are 4 deep).
+- Programs with changing inputs are compared cycle by cycle at core level only. The chip adds a
+  two-cycle input synchroniser that only the chip-level test sees, so closed-loop peers are
+  checked at protocol level.
+- The random programs do not use `push`. FIFO behaviour is tested directly on the RTL (item 10),
+  not against the model, whose FIFOs are unbounded.
 - The gate-level run covers only the chip-level SPI test.
 - I2C repeated START and multi-byte transfers.
 
