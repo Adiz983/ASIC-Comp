@@ -71,7 +71,25 @@ chip is built with four threads. Details: `design/isa.md`.
 3. The chip loses its state whenever the design is deselected, so load the program again after
    it is selected.
 
-## Quick start
+## Install and test
+
+Anyone can run the whole verification on Linux or macOS (Windows: use WSL2) with one command
+from a clone of this repository:
+
+```
+git clone https://github.com/Adiz983/asic-comp
+cd asic-comp
+bash install.sh
+```
+
+`install.sh` checks for Python 3.9+ and Icarus Verilog (offering to install the latter with
+apt, dnf, pacman, zypper, apk or Homebrew), creates a `.venv` with the pinned packages from
+`test/requirements.txt`, then runs every check (about a minute). It changes nothing outside the
+repository directory except the optional Icarus Verilog install. Options: `--yes` (no prompts),
+`--no-system` (never install system packages), `--quick` (model self-checks only, seconds),
+`--no-test` (install only), `--help`.
+
+By hand, if you prefer:
 
 ```
 python3 tools/pbsim.py                    # model self-checks (stdlib only)

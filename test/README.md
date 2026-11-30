@@ -1,7 +1,8 @@
 # Tests
 
-Everything runs with cocotb and Icarus Verilog. From the repository root, `bash scripts/check.sh`
-runs all of it and prints a summary.
+Everything runs with cocotb and Icarus Verilog. From the repository root, `bash install.sh` sets up
+the tools and runs all of it; afterwards `bash scripts/check.sh` runs all of it again and prints a
+summary.
 
 ## Core level: `pb_core` against the Python model
 
