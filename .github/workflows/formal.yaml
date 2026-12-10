@@ -1,0 +1,30 @@
+name: formal
+# Formal checks with SymbiYosys (OSS CAD Suite). Not part of the GDS flow: a failure here never blocks hardening.
+on: [push, workflow_dispatch]
+jobs:
+  formal:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Install OSS CAD Suite
+        uses: YosysHQ/setup-oss-cad-suite@v3
+
+      - name: pb_fifo (bounded model check and cover)
+        run: |
+          sby -f formal/pb_fifo.sby bmc
+          sby -f formal/pb_fifo.sby cover
+
+      - name: pb_exec (bounded model check and cover)
+        run: |
+          sby -f formal/pb_exec.sby bmc
+          sby -f formal/pb_exec.sby cover
+
+      - name: Upload counterexamples
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: formal-traces
+          path: formal/*/engine_*/*.vcd
+          if-no-files-found: ignore

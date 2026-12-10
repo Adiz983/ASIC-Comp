@@ -1,0 +1,22 @@
+# SymbiYosys: bounded model check and cover for pb_fifo.   Run from the repository root:
+#   sby -f formal/pb_fifo.sby
+[tasks]
+bmc
+cover
+
+[options]
+bmc:   mode bmc
+cover: mode cover
+depth 26
+
+[engines]
+smtbmc
+
+[script]
+read -formal pb_fifo.v
+read -formal pb_fifo_formal.v
+prep -top pb_fifo_formal
+
+[files]
+../src/pb_fifo.v
+pb_fifo_formal.v
