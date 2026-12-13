@@ -17,3 +17,6 @@ __pycache__/
 
 formal/*_bmc/
 formal/*_cover/
+
+formal/*_bmc/
+formal/*_cover/
