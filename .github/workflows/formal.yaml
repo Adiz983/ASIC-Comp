@@ -1,5 +1,6 @@
 name: formal
 # Formal checks with SymbiYosys (OSS CAD Suite). Not part of the GDS flow: a failure here never blocks hardening.
+# sby resolves the file paths in the .sby files relative to where it starts, so every step runs inside formal/.
 on: [push, workflow_dispatch]
 jobs:
   formal:
@@ -12,18 +13,20 @@ jobs:
         uses: YosysHQ/setup-oss-cad-suite@v3
 
       - name: pb_fifo (bounded model check and cover)
+        working-directory: formal
         run: |
-          sby -f formal/pb_fifo.sby bmc
-          sby -f formal/pb_fifo.sby cover
+          sby -f pb_fifo.sby bmc
+          sby -f pb_fifo.sby cover
 
       - name: pb_exec (bounded model check and cover)
+        working-directory: formal
         run: |
-          sby -f formal/pb_exec.sby bmc
-          sby -f formal/pb_exec.sby cover
+          sby -f pb_exec.sby bmc
+          sby -f pb_exec.sby cover
 
       - name: Upload counterexamples
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v6
         with:
           name: formal-traces
           path: formal/*/engine_*/*.vcd

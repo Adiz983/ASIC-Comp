@@ -33,8 +33,8 @@ check "2 core RTL vs model (UART, random, inputs, FIFOs, peers, extra, push)" te
 check "3 chip top level over SPI (RTL)" test "FAIL=0" make -B
 
 if [ "${FORMAL:-0}" = "1" ]; then
-    check "4a formal: pb_fifo" . "DONE \(PASS" sby -f formal/pb_fifo.sby bmc
-    check "4b formal: pb_exec" . "DONE \(PASS" sby -f formal/pb_exec.sby bmc
+    check "4a formal: pb_fifo" formal "DONE \(PASS" sby -f pb_fifo.sby bmc
+    check "4b formal: pb_exec" formal "DONE \(PASS" sby -f pb_exec.sby bmc
 fi
 
 echo

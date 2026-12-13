@@ -21,7 +21,7 @@ formal/ (4 files); design/vs_pio.md, design/extensions.md; .github/workflows/mod
 3. `cd test && make -B -f Makefile.core`  (new: test_extra, test_random_push)
 4. Before editing `test/Makefile`, run `test_od` alone: `cd test && make -B COCOTB_TEST_MODULES=test_od`.
    It touches the pads, so it also runs in the gate-level job once it is in `test/Makefile`.
-5. `sby -f formal/pb_fifo.sby bmc` and `sby -f formal/pb_exec.sby bmc`
+5. `cd formal && sby -f pb_fifo.sby bmc && sby -f pb_exec.sby bmc`
 6. `python3 tools/pbmutate.py --profile rtl`  (slow; R21 and R24 are expected to survive)
 
 ## Not run by me (no Verilog simulator or SymbiYosys available)

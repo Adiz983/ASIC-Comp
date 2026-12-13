@@ -1,5 +1,5 @@
 # SymbiYosys: pb_exec is combinational, so one step with free inputs covers every instruction and thread state.
-#   sby -f formal/pb_exec.sby
+#   cd formal && sby -f pb_exec.sby bmc
 [tasks]
 bmc
 cover
