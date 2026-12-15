@@ -7,8 +7,8 @@
 // (even when a pop happens in the same cycle) and an empty one ignores a pop.
 //
 // Inputs are free, so the solver chooses every push/pop/flush/reset sequence. Bounded model check: the
-// result holds for every sequence up to the depth in the .sby file (26 clocks: more than three
-// wrap-arounds of the 3-bit pointers), not for all lengths.
+// result holds for every sequence up to the depth in the .sby file (12 clocks: the FIFO fills, a pointer
+// wraps once, and push and pop meet while it is full; deeper runs take hours with yices), not for all lengths.
 `default_nettype none
 
 module pb_fifo_formal (

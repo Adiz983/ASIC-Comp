@@ -71,7 +71,7 @@ python3 tools/pbasm.py programs/i2c_master_write_fast.asm -D CLK_HZ=24000000
 
 - `RTL mutants` R21 (upper byte of the open-drain mask) and R24 (input pins 8 to 12) are expected to
   survive: no test uses those pins for open drain or input.
-- The formal results are bounded model checks (`pb_fifo`: 26 clocks), not unbounded proofs.
+- The formal results are bounded model checks (`pb_fifo`: 12 clocks), not unbounded proofs.
 - The new RTL scenarios have closed-loop peers: they check protocol results, not cycle-exact waveforms,
   like `test_peers.py`.
 - SPI slave in modes 1 to 3, I2C read at 400 kHz and I2C multi-byte transfers are not implemented.

@@ -1,10 +1,13 @@
 name: formal
 # Formal checks with SymbiYosys (OSS CAD Suite). Not part of the GDS flow: a failure here never blocks hardening.
 # sby resolves the file paths in the .sby files relative to where it starts, so every step runs inside formal/.
+# Every task is its own step with a time limit, and each runs even if an earlier one failed, so one run shows
+# which tasks pass, fail or time out.
 on: [push, workflow_dispatch]
 jobs:
   formal:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -12,17 +15,28 @@ jobs:
       - name: Install OSS CAD Suite
         uses: YosysHQ/setup-oss-cad-suite@v3
 
-      - name: pb_fifo (bounded model check and cover)
+      - name: pb_fifo bmc
         working-directory: formal
-        run: |
-          sby -f pb_fifo.sby bmc
-          sby -f pb_fifo.sby cover
+        timeout-minutes: 8
+        run: sby -f pb_fifo.sby bmc
 
-      - name: pb_exec (bounded model check and cover)
+      - name: pb_fifo cover
+        if: always()
         working-directory: formal
-        run: |
-          sby -f pb_exec.sby bmc
-          sby -f pb_exec.sby cover
+        timeout-minutes: 8
+        run: sby -f pb_fifo.sby cover
+
+      - name: pb_exec bmc
+        if: always()
+        working-directory: formal
+        timeout-minutes: 8
+        run: sby -f pb_exec.sby bmc
+
+      - name: pb_exec cover
+        if: always()
+        working-directory: formal
+        timeout-minutes: 8
+        run: sby -f pb_exec.sby cover
 
       - name: Upload counterexamples
         if: failure()
