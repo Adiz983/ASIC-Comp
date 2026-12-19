@@ -14,3 +14,9 @@ test/gate_level_netlist.v
 .venv/
 __pycache__/
 *.pyc
+
+formal/*_bmc/
+formal/*_cover/
+
+formal/*_bmc/
+formal/*_cover/

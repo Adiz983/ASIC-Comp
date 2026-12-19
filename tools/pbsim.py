@@ -139,13 +139,14 @@ def check_schedule(sched):
                 f"thread {a} scheduled twice within 4 slots"
 
 
-def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=None):
+def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=None, rxf_depth=None):
     """One slot per cycle. threads: list of dicts overriding the defaults below
     (txf = words queued by the host). pins_in(t, out_pins, dirs) is called once
     per cycle, in order, and returns the 16-bit input vector (so it may keep
     state, e.g. an I2C slave). If dwave is a list starting with (0, 0), changes
-    of the pin-direction vector are appended to it. Returns (waveform [(cycle, out_pins)] on change,
-    thread states)."""
+    of the pin-direction vector are appended to it. rxf_depth: None = unbounded RX FIFOs (the default);
+    4 = like the RTL, where `push` stalls while the FIFO is full and nothing drains it. Returns (waveform
+    [(cycle, out_pins)] on change, thread states)."""
     check_schedule(sched)
     prog = (words + [HALT_WORD] * PROG_WORDS)[:PROG_WORDS]
     dflt = dict(pc=0, div=1, set_base=0, out_base=0, side_base=0, in_base=0,
@@ -248,9 +249,12 @@ def run(words, threads, sched, cycles, pins_in=lambda t, pins, dirs: 0, dwave=No
             else:
                 h.isr = (h.isr | bits << h.isr_n) & 0xFFFFFFFF
             h.isr_n = min(32, h.isr_n + n)
-        elif op == 7:  # push: no FIFO depth limit yet
-            h.rxf.append(h.isr)
-            h.isr = h.isr_n = 0
+        elif op == 7:  # push: stalls while the RX FIFO is full (only when rxf_depth is set)
+            if rxf_depth is not None and len(h.rxf) >= rxf_depth:
+                done = False
+            else:
+                h.rxf.append(h.isr)
+                h.isr = h.isr_n = 0
         elif op == 8:  # mov
             dd, ss, mo = opr >> 13, (opr >> 10) & 7, (opr >> 8) & 3
             cmask = (1 << h.crc_width) - 1

@@ -1,0 +1,22 @@
+# SymbiYosys: bounded model check and cover for pb_fifo.   Run from the formal/ directory (the file paths below are relative to where sby starts):
+#   cd formal && sby -f pb_fifo.sby bmc
+[tasks]
+bmc
+cover
+
+[options]
+bmc:   mode bmc
+cover: mode cover
+depth 12
+
+[engines]
+smtbmc
+
+[script]
+read -formal pb_fifo.v
+read -formal pb_fifo_formal.v
+prep -top pb_fifo_formal
+
+[files]
+../src/pb_fifo.v
+pb_fifo_formal.v

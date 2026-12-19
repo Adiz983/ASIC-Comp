@@ -1,0 +1,25 @@
+name: model
+# Python-only checks: no simulator, no PDK. Runs in about half a minute.
+on: [push, workflow_dispatch]
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Model, scenarios, ISA conformance, assembler
+        run: |
+          python3 tools/pbsim.py
+          python3 tools/pbisa.py
+          python3 tools/pbasm.py --selftest
+          python3 tools/pbscen_ext.py
+          python3 tools/pbhost.py
+
+      - name: Mutation testing of the model, the assembler and the new programs
+        run: python3 tools/pbmutate.py

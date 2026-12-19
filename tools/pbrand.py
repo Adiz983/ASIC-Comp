@@ -10,9 +10,12 @@ import random
 import pbsim
 
 
-def instr(rng, n_instr, wbits, const_in):
-    kind = rng.choice(["set_pins", "set_dirs", "set_x", "set_y", "out_pins", "out_xy",
-                       "out_dirs", "pull", "in_pins", "in_xy", "jmp", "jmp", "jmp", "wait"])
+def instr(rng, n_instr, wbits, const_in, with_push=False):
+    kinds = ["set_pins", "set_dirs", "set_x", "set_y", "out_pins", "out_xy",
+             "out_dirs", "pull", "in_pins", "in_xy", "jmp", "jmp", "jmp", "wait"]
+    if with_push:
+        kinds.append("push")
+    kind = rng.choice(kinds)
     if kind == "set_pins":
         body = f"set pins, {rng.randrange(32)}"
     elif kind == "set_dirs":
@@ -27,6 +30,8 @@ def instr(rng, n_instr, wbits, const_in):
         body = f"out {rng.choice('xy')}, {rng.randrange(1, min(16, wbits) + 1)}"
     elif kind == "pull":
         body = "pull"
+    elif kind == "push":
+        body = "push"
     elif kind == "in_pins":
         body = f"in pins, {rng.randrange(1, 9)}"
     elif kind == "in_xy":
@@ -46,21 +51,24 @@ def instr(rng, n_instr, wbits, const_in):
     return body
 
 
-def program_text(rng, wbits, const_in):
+def program_text(rng, wbits, const_in, with_push=False):
     n = rng.randrange(12, 40)
-    lines = [f"L{i}: {instr(rng, n, wbits, const_in)}" for i in range(n - 1)]
+    lines = [f"L{i}: {instr(rng, n, wbits, const_in, with_push)}" for i in range(n - 1)]
     lines.append(f"L{n - 1}: halt")
     return "\n".join(lines)
 
 
-def case(seed):
+def case(seed, push=False):
+    """push=True adds `push` to the instruction mix. The RTL's RX FIFO is 4 words deep and nobody drains it
+    in these tests, so a thread stalls in its fifth push: run the model with rxf_depth=4 to match.
+    With push=False the generated cases are exactly the ones earlier versions produced."""
     rng = random.Random(seed)
     nthreads = rng.choice([1, 2, 3, 4])
     const_in = rng.randrange(1 << 16)
     words, threads = [], []
     for _ in range(nthreads):
         wbits = rng.choice([8, 16, 32])
-        w = pbsim.assemble(program_text(rng, wbits, const_in), origin=len(words))
+        w = pbsim.assemble(program_text(rng, wbits, const_in, push), origin=len(words))
         threads.append(dict(
             pc=len(words), div=rng.choice([1, 1, 1, 2, 3]),
             set_base=rng.randrange(12), set_count=rng.randrange(1, 6),
