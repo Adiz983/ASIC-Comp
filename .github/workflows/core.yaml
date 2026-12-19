@@ -1,0 +1,35 @@
+name: core
+# Core-level RTL tests against the Python model (test/Makefile.core): UART, random programs, changing inputs,
+# FIFOs, protocol scenarios, the extra scenarios and random programs with push.
+on: [push, workflow_dispatch]
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install iverilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
+      - name: Run core tests
+        run: |
+          cd test
+          make -B -f Makefile.core
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.4
+        with:
+          paths: "test/results.xml"
+        if: always()
