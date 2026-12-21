@@ -118,6 +118,10 @@ PROGRAMS = [
      "set pins, 1 [{BITT - 12}]  ; first stop bit", "model", "UART: first of two stop bits 11 ticks short"),
     ("P19", "programs/uart_tx_param.asm", ".equ BITT baud_ticks(BAUD)", ".equ BITT baud_ticks(BAUD) + 1", "model",
      "UART: bit time one tick long"),
+    # a test-side mistake test_extra.py found on the RTL: the SPI peer read raw pin values, so it saw CS_N low
+    # while the pin register was still 0 (the RTL shows its pins late) and called it the start of a frame
+    ("T01", "tools/pbscen_ext.py", "        pad = (pins & dirs) | (~dirs & 0xFFFF)               # a pin the chip does not drive is pulled up on the board",
+     "        pad = pins", "model", "SPI peer without pull-ups on undriven pins (found by the CI run of test_extra on the RTL)"),
 ]
 
 RTL = [

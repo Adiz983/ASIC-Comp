@@ -43,8 +43,13 @@ Run on the Python model in an environment with no Verilog simulator:
   register 1 and of `uio_oe` in `project.v`.
 - A shortened first stop bit goes unnoticed when parity adds idle time before the next frame: an 8N2 case
   was added (mutant P18).
-- Two bugs in our own new checks, fixed before they could hide a real failure: a UART decoder that took a
-  data-bit edge for a frame start, and an open-drain monitor that started after the thread did.
+- Three bugs in our own new checks, fixed before they could hide a real failure: a UART decoder that took a
+  data-bit edge for a frame start, an open-drain monitor that started after the thread did, and (found by the
+  first CI run of `test_extra` on the RTL) an SPI slave peer that read raw pin values: in the RTL the pin
+  register is 0 for the first few cycles, so the peer saw CS_N "fall" before any pin was driven and failed all four
+  SPI mode scenarios. The model passed because its program sets the pins in cycle 0. Fix: an undriven pin reads
+  as pulled up, as on the board; `pbscen_ext.py` now also runs every scenario with the peer seeing the pins 4 and
+  6 cycles late, and the mutant T01 (the old peer) is killed by it.
 
 ## Running it
 
@@ -71,7 +76,7 @@ python3 tools/pbasm.py programs/i2c_master_write_fast.asm -D CLK_HZ=24000000
 
 - `RTL mutants` R21 (upper byte of the open-drain mask) and R24 (input pins 8 to 12) are expected to
   survive: no test uses those pins for open drain or input.
-- The formal results are bounded model checks (`pb_fifo`: 12 clocks), not unbounded proofs.
+- The formal results are bounded model checks (`pb_fifo`: 26 clocks), not unbounded proofs.
 - The new RTL scenarios have closed-loop peers: they check protocol results, not cycle-exact waveforms,
   like `test_peers.py`.
 - SPI slave in modes 1 to 3, I2C read at 400 kHz and I2C multi-byte transfers are not implemented.

@@ -41,7 +41,8 @@ class SpiSlaveModes:
             self.rx.append(self.cur)
 
     def __call__(self, t, pins, dirs):
-        mosi, sck, cs = pins & 1, (pins >> 1) & 1, (pins >> 2) & 1
+        pad = (pins & dirs) | (~dirs & 0xFFFF)               # a pin the chip does not drive is pulled up on the board
+        mosi, sck, cs = pad & 1, (pad >> 1) & 1, (pad >> 2) & 1
         if t < self.start:                                   # the program is still setting the pins up
             self.prev_sck, self.prev_cs, self.prev_mosi = self.cpol, 1, mosi
             return 0
@@ -381,6 +382,22 @@ def run_model(sc):
     sc["check"](dict(wave=wave, rxf=[h.rxf for h in th]))
 
 
+def with_output_delay(sc, d):
+    """The same scenario with the peer seeing the chip's pins and directions d cycles late (zeros before).
+    The RTL shows its pin changes 4 cycles after the model, and its pins are all 0 until the program has run
+    its first instructions, so a peer that is only right when the pins are already set at cycle 0 passes on the
+    model and fails on the RTL. test_extra.py found exactly that in the first SPI peer."""
+    hist, inner = [], sc["peer"]
+
+    def peer(t, pins, dirs):
+        hist.append((pins, dirs))
+        p, dr = hist[t - d] if t >= d else (0, 0)
+        return inner(t, p, dr)
+    out = dict(sc)
+    out["peer"] = peer
+    return out
+
+
 def detects(sc):
     """True when the scenario's checks reject this run (used for the mismatch tests)."""
     try:
@@ -398,6 +415,15 @@ def selftest():
         except AssertionError as e:
             raise AssertionError(f"scenario {sc['name']}: {e}") from None
         print("OK:", sc["name"])
+    # the same scenarios with the RTL's output latency: the peers must not depend on the pins being set at cycle 0
+    for d in (4, 6):
+        for make in EXTRA_FACTORIES:
+            sc = make()
+            try:
+                run_model(with_output_delay(sc, d))
+            except AssertionError as e:
+                raise AssertionError(f"scenario {sc['name']} with the peer {d} cycles late: {e}") from None
+    print("OK: every extra scenario also passes with the peer seeing the pins 4 and 6 cycles late (RTL latency)")
     # the checks must be able to fail: a master in one SPI mode against a slave in another
     modes = [(0, 0), (0, 1), (1, 0), (1, 1)]
     missed = [(m, s) for m in modes for s in modes if m != s and not detects(spi_modes(*m, *s))]

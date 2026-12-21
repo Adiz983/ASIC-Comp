@@ -39,7 +39,7 @@ async def run_scenario(dut, sc):
 def make_test(factory):
     async def test(dut):
         await run_scenario(dut, factory())
-    test.__name__ = f"extra_{factory().get('name', 'scenario')}"
+    test.__name__ = test.__qualname__ = f"extra_{factory().get('name', 'scenario')}"   # the CI summary shows the qualname
     return cocotb.test()(test)
 
 
