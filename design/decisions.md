@@ -28,3 +28,12 @@
 | Dropped: rewriting the CRC step as one left-aligned chain | Proved equivalent in Python (307,200 random cases), but the worst path had no XOR cells, so the CRC chain was not the bottleneck. Not applied |
 | Upload the post-route STA reports as a CI artifact, even when the flow fails | The CI log only shows a truncated slack table; the reports name the failing paths and their slack |
 | Two-flop input synchroniser on the protocol input pins | The pads are asynchronous to the clock, and the pins fed the execute stage directly. Cost: 26 flip-flops and the input is sampled 5 cycles after issue instead of 3 |
+
+## Hardening flow and verification (December 2026)
+
+| Decision | Reason |
+|----------|--------|
+| `librelane-version: 3.1.0.dev4` in `gds.yaml`, action kept on `@ttihp27a` | In December `tt-gds-action@ttihp27a` (the tag moved from commit e7a50f8 to 715292c) installed a newer LibreLane. Its IR-drop step stopped the flow with `[PSM-0069] Check connectivity failed on VPWR` for the SRAM macro, on unchanged inputs; the run that passed on 22 November had printed the same message only as a warning. Tiny Tapeout told us it is a false positive (the macro's LEF has a Metal4 obstruction between the VDD! and VDDARRAY! segments of each power column) and recommended this pin. Checked: LVS reports `Circuits match uniquely`, precheck and the gate-level test are green. We first pinned the whole action to commit e7a50f8, which also passed |
+| Formal depth 12 for `pb_fifo` | At depth 26 the solver (yices) needed over an hour for a single clock and was cancelled by the 6-hour limit; clocks up to 13 had taken under two minutes, clock 14 about six minutes and clock 15 over an hour. Depth 12 finishes quickly and still lets the FIFO fill and drain more than once |
+| `test/test_od.py` | Nothing tested host register 1 or the `uio_oe` logic in `project.v`, and I2C and 1-Wire depend on them |
+| Peers read undriven pins as pulled up, and the extra scenarios also run with the peer seeing the pins late | An SPI peer that read raw pin values passed on the model and failed 4 of 19 tests on the RTL (the pin register is 0 for the first cycles); the model self-test now reproduces that class of bug |

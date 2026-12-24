@@ -72,6 +72,12 @@ so everything before silicon is simulation: RTL, then the gate-level netlist.
     UART loopback through the chip's pins using only the driver's frames, and checks a soft reset,
     so the driver is tested against the RTL, not against a copy of the host logic.
 
+12. **Formal, bounded** (`formal/`, SymbiYosys; the `formal` workflow). `pb_fifo` against a scoreboard up to 12 clocks; `pb_exec` (combinational, one step covers every instruction and thread state): a stalled instruction changes nothing but the side-set pins, FIFO strobes only from a completed pull or push, `halt` for opcode 5 and 12 to 15, pin and direction writes stay inside their window, the delay field passes through. Four tasks, all pass.
+13. **Mutation testing** (`tools/pbmutate.py`): 50 model mutants, all killed (the `model` workflow); 26 RTL mutants for local runs (not run yet). Two gaps in our own tests were found and closed.
+14. **ISA conformance** (`tools/pbisa.py`): 13 directed tests with hand-worked expected values.
+15. **Extra scenarios and `push`** (`tools/pbscen_ext.py`, `test/test_extra.py`, `test/test_random_push.py`): SPI modes 0 to 3, a JTAG master against a TAP model, I2C at 400 kHz, and random programs with `push` against a model with a bounded RX FIFO (`rxf_depth`). The scenarios also run on the model with the peer seeing the pins 4 and 6 cycles late, which is how an SPI peer bug that only the RTL run exposed was reproduced.
+16. **Open drain at the pads** (`test/test_od.py`), on the RTL and the gate-level netlist.
+
 ## Commands
 
 ```
@@ -84,7 +90,7 @@ cd test && make -B GATES=yes                # chip over SPI, gate level (after a
 
 ## Status
 
-Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions run.
+Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions run. `src/` has not changed since that commit: the hardening numbers below are from it, and the later rows (core, formal, mutation, `test_od`, hardening with the LibreLane pin) are from the GitHub Actions runs on the final commit.
 
 | Check | Result |
 |-------|--------|
@@ -93,20 +99,24 @@ Commit `6f256ee` (branch `isa-v1`), `scripts/check.sh` and the GitHub Actions ru
 | Random cases at 300 (RTL against the model) | pass |
 | Chip over SPI, RTL | pass |
 | Host driver frames over the chip's pins, RTL (`test_host.py`) and driver self-test | pass |
-| Chip over SPI, gate level (CI `gl_test`) | 1 of 1 passes |
+| Chip over SPI, gate level (CI `gl_test`): `test`, `test_host`, `test_od` | pass |
 | Precheck (CI) | 10 of 10 pass |
+| Core RTL tests in CI (`core` workflow, `Makefile.core`) | 19 of 19 pass |
+| Formal, bounded (`formal` workflow: `pb_fifo` and `pb_exec`, bmc and cover) | 4 of 4 pass |
+| Mutation testing, model (`model` workflow) | 50 of 50 killed |
+| Hardening with `librelane-version: 3.1.0.dev4` (`gds`, `precheck`, `gl_test`) | green, LVS clean |
 | Hardening (CI `gds`) | pass, 24,420 cells, 32.7 % utilisation, 2 h 59 min |
 | Setup slack, slow / typical / fast corner | +4.0 / +14.3 / +20.3 ns |
 | Hold slack, slow / typical / fast corner | +0.61 / +0.28 / +0.10 ns |
 
 ## Not done
 
-- Formal verification (no properties written yet).
+- Unbounded formal proofs: the `formal/` runs are bounded model checks (`pb_fifo` to 12 clocks).
 - Programs with changing inputs are compared cycle by cycle at core level only. The chip adds a
   two-cycle input synchroniser that only the chip-level test sees, so closed-loop peers are
   checked at protocol level.
-- The random programs do not use `push`. FIFO behaviour is tested directly on the RTL (item 10),
-  not against the model, whose FIFOs are unbounded.
+- The main random programs do not use `push` (`test_random_push.py` does, item 15). FIFO behaviour is also tested directly on the RTL (item 10),
+  and the model has an optional bounded RX FIFO (`rxf_depth`).
 - The gate-level run covers only the chip-level SPI test.
 - I2C repeated START and multi-byte transfers.
 

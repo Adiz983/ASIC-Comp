@@ -79,6 +79,18 @@ python3 tools/pbsim.py programs/uart_tx.asm   # assemble: one 32-bit hex word pe
 bash scripts/check.sh                     # every simulation test (needs cocotb + Icarus Verilog)
 ```
 
+## Tools and checks added in December 2026
+
+| Path | What |
+|------|------|
+| `tools/pbasm.py` | preprocessor for the assembler: constants, expressions, `.if`, `-D`, clock-aware timing helpers |
+| `tools/pbscen_ext.py` | peers and scenarios: SPI modes 0 to 3, JTAG, I2C at 400 kHz, UART formats and clocks |
+| `tools/pbisa.py` | directed ISA conformance tests |
+| `tools/pbmutate.py` | mutation testing: 50 model mutants (all killed), 26 RTL mutants |
+| `formal/` | SymbiYosys: `pb_fifo` against a scoreboard, `pb_exec` stall and window properties (bounded) |
+| `test/test_extra.py`, `test_random_push.py`, `test_od.py` | the extra scenarios, random programs with `push` and the open-drain pads on the RTL |
+| `design/extensions.md`, `design/vs_pio.md` | what was added and how to run it; how the design differs from the RP2040 PIO |
+
 ## Credits
 
 The SRAM integration (power-stripe step, macro configuration, simulation model)

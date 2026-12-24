@@ -22,14 +22,15 @@ What runs on it today, each with a peer model of the other end of the wires or a
 
 | Protocol | Role | Notes |
 |----------|------|-------|
-| UART | transmit, receive | 115200 baud, 0.5 % error; three UARTs at once from one program, one at half the baud rate |
-| SPI | master (625 kHz), slave | mode 0; the slave releases MISO while CS_N is high |
-| I2C | master write, master read, **target** | 100 kHz; the master handles clock stretching and NACK; the target handles START, repeated START, STOP and a different address |
+| UART | transmit, receive | 115200 baud, 0.5 % error; three UARTs at once from one program, one at half the baud rate; the transmitter is also parameterised for clock, baud rate, 5 to 8 data bits, parity and 1 or 2 stop bits (error below 0.5 % at every tested clock and baud rate) |
+| SPI | master (625 kHz), slave | the master in all four modes (CPOL/CPHA) from one parameterised source; the slave is mode 0 and releases MISO while CS_N is high |
+| I2C | master write, master read, **target** | 100 kHz, and the master write also at 400 kHz (fast-mode times computed from the clock); the master handles clock stretching and NACK; the target handles START, repeated START, STOP and a different address |
 | 1-Wire | master | reset, presence, Read ROM; the ROM code's CRC-8 is checked by the CRC unit |
 | WS2812 LEDs | transmit | 1.28 us per bit (8 ticks), inside the datasheet windows |
 | PS/2 | receive | start, data, parity, stop |
 | pulse width / pulse train | capture, generate | a small logic analyzer; PWM bursts, servo pulses, IR codes |
 | CRC | CRC-32, CRC-16/USB, CRC-5/USB, CRC-16/GENIBUS, CRC-8/MAXIM | checked against the catalogue values |
+| JTAG | master | a TMS/TDI sequencer; reads an IDCODE and shifts through a BYPASS register of a modelled TAP |
 
 Not done: low-speed USB and 10 Mbit Ethernet (section 8).
 
@@ -66,7 +67,8 @@ add the *target* roles without any change to the hardware.
 - `tools/pbhost.py`: a host driver. A frame on the SPI port is exactly 7 bytes, so it is one SPI transfer on the
   demo board's RP2350. It builds the frames and has a driver class for MicroPython (`load_program`, `set_slots`,
   `configure_thread`, `push_tx`, `pop_rx`, `run`).
-- `programs/`: 15 example programs. Each has a peer model and a check in `tools/pbscen.py`.
+- `tools/pbasm.py`: a preprocessor in front of the assembler (constants, expressions, conditional assembly, `-D` parameters and clock-aware timing helpers such as `baud_ticks()` and `us_min()`), so one source is retimed for another clock, baud rate, SPI mode or I2C speed instead of being rewritten.
+- `programs/`: 19 example programs. Each has a peer model and a check in `tools/pbscen.py` or `tools/pbscen_ext.py`.
 
 ## 4. Verification
 
@@ -97,7 +99,14 @@ RTL, then the gate-level netlist. `design/verification.md` has the details and t
 7. **Independent CRC reference.** The catalogue check values (`b"123456789"`) are asserted before any test uses
    the reference implementation.
 
-Not done: formal verification, `push` in the random programs (FIFO behaviour is tested separately), and a test on
+8. **Formal verification** (SymbiYosys, `formal/`, bounded). `pb_fifo` is compared with a scoreboard: nothing is lost or repeated, order is kept, a full FIFO ignores a push even when a pop happens in the same clock, and an empty one ignores a pop; checked up to 12 clocks (at depth 26 the solver needed over an hour for a single clock and hit the 6-hour CI limit, so the depth was cut). `pb_exec` is combinational, so one step covers every instruction word and every thread state: a stalled instruction changes nothing but the side-set pins, FIFO strobes only come from a completed pull or push, `halt` comes from opcode 5 and 12 to 15, a pin or direction write only touches its own window (the bug class the three-UART test found), and the delay field is passed through unchanged. All four tasks pass in CI (the `formal` workflow).
+9. **Automated mutation testing** (`tools/pbmutate.py`): 50 model mutants (model, assembler, new programs, peers), all killed. It found two gaps in our own tests, both closed: `mov isr` did not have to reset the ISR count in the LSB-first fill, and a shortened first stop bit was hidden by the idle time parity adds. The `model` workflow runs it on every push. 26 RTL mutants are defined for local runs and have not been run yet.
+10. **ISA conformance tests** (`tools/pbisa.py`): 13 directed tests with expected values worked out by hand, independent of the model code.
+11. **Core RTL tests in CI** (the `core` workflow, `test/Makefile.core`): all 19 pass. They are the original 9, nine extra protocol scenarios (SPI modes 0 to 3, JTAG, I2C at 400 kHz) and random programs that use `push`, compared with a model that has a bounded RX FIFO.
+12. **Open drain at the pads** (`test/test_od.py`): the first test of the open-drain mask and of the `uio_oe` logic in `project.v` through the real pins, on the RTL and on the gate-level netlist. Nothing exercised that path before, although I2C and 1-Wire depend on it.
+13. **The new tests were tested too.** The first CI run of the extra scenarios on the RTL failed 4 of 19: our SPI slave peer assumed the pins were already set at cycle 0, which is true in the model and not in the RTL. We reproduced it on the model by letting the peer see the pins 4 cycles late, fixed the peer (an undriven pin reads as pulled up, as on the board) and kept the old peer as a mutant that the suite must kill.
+
+Not done: unbounded formal proofs (the formal runs are bounded model checks), and a test on
 real silicon or on the demo board.
 
 ## 5. Physical design
@@ -129,6 +138,8 @@ Five hardening runs failed before the first clean one, and each failure led to o
 
 The fast-corner hold margin is small, so re-run the flow after any RTL change.
 
+After the design was hardened, the Tiny Tapeout action `tt-gds-action@ttihp27a` moved to a newer LibreLane whose IR-drop step stops the flow with `[PSM-0069] Check connectivity failed on VPWR` for the IHP SRAM macro, with no change to our inputs. According to Tiny Tapeout this is a false positive: the macro's LEF has a Metal4 obstruction in the gap between the VDD! and VDDARRAY! segments of each power column, where our stripes cross, and the GDS has no metal there. (The check in LibreLane 3.1.0.dev4 was a placeholder that always passed.) We keep the action on `@ttihp27a` and pin `librelane-version: 3.1.0.dev4` in `gds.yaml`, as Tiny Tapeout recommended. LVS passes (`Circuits match uniquely`) and the precheck and gate-level jobs are green. `design/decisions.md` has the details.
+
 ## 6. How we used AI
 
 We used Claude (Anthropic) through the chat interface throughout. It wrote the first versions of the model, the
@@ -146,6 +157,8 @@ mutation tests), a hypothesis that the CRC chain was the timing bottleneck (the 
 so a rewrite was written, proved equivalent in Python, and not applied), and quoting bugs in patch scripts found
 by testing the scripts. The timing numbers in this document come from the CI artifacts, not from the assistant.
 `design/ai_usage.md` has the dated log.
+
+Later work followed the same rules, and CI and the tests caught the assistant's mistakes there too: wrong file paths in the first formal job; a formal depth that had never been tried and ran for hours; an SPI test peer that assumed the pins were set at cycle 0 (it passed on the model and failed 4 of 19 tests on the RTL; reproduced on the model with a delayed peer); two gaps in our own tests that mutation testing found; and a wrong statement about which branch had failed hardening, corrected from the logs.
 
 For the record, the history contains a commit that was authored by Claude and is not part of the design on `main`: `a174cae` (2026-11-19, "Add RTL v0: 8-thread barrel core, host SPI port, tests and docs") on the branch `rtl-v0`. It is a separate attempt at the RTL that we did not use (pull request #1 was closed without merging); the design here comes from the model-first process described above.
 
@@ -171,7 +184,7 @@ build, including the precheck and the gate-level test.
   tested against the RTL in simulation.
 - **I2C target:** no clock stretching, 7-bit addresses only. **SPI slave:** a frame cut short by CS_N is not
   handled. These are noted in each program's header.
-- **Formal verification** and `push` in the random programs are the next verification steps.
+- **Unbounded formal proofs** (the formal runs are bounded) and running the 26 RTL mutants are the next verification steps.
 
 ## Credits
 

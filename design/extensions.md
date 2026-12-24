@@ -15,7 +15,7 @@ design (commit `6f256ee`) is untouched and nothing needs hardening again.
 | Peers and scenarios | `tools/pbscen_ext.py` | SPI slave for any mode, a 16-state JTAG TAP, UART frame decoder, fast-mode I2C timing checks. |
 | ISA conformance | `tools/pbisa.py` | 13 directed tests with hand-worked expected values, independent of the model code. |
 | Bounded RX FIFO in the model | `tools/pbsim.py` (`rxf_depth=`), `tools/pbrand.py` (`case(seed, push=True)`) | Lets random programs use `push` and compares the stall with the RTL. Default behaviour unchanged: seeds 0 to 1999 generate identical programs. |
-| Mutation testing | `tools/pbmutate.py` | 49 model mutants and 26 RTL mutants; reports a mutation score. |
+| Mutation testing | `tools/pbmutate.py` | 50 model mutants and 26 RTL mutants; reports a mutation score. |
 | Formal | `formal/*.v`, `formal/*.sby` | `pb_fifo` against a scoreboard, `pb_exec` window and stall properties. |
 | RTL tests | `test/test_extra.py`, `test/test_random_push.py`, `test/test_od.py` | The new scenarios, random programs with `push`, and the open-drain pads. |
 | CI | `.github/workflows/model.yaml`, `formal.yaml` | Python checks and the formal jobs, separate from the GDS flow. |
@@ -26,13 +26,13 @@ Run on the Python model in an environment with no Verilog simulator:
 
 - the original 27 scenarios, `pbisa` (13 tests), the `pbasm` self-test, 9 extra scenarios (4 SPI modes, 2 JTAG,
   3 I2C), the 12 wrong SPI mode pairings (all rejected) and 9 UART clock/format cases pass;
-- **49 of 49 model mutants are killed**;
+- **50 of 50 model mutants are killed**;
 - UART baud error against nominal: 25 MHz / 115200 +0.47 %, 24 MHz / 115200 +0.16 %,
   24 MHz / 9600 (div 4) +0.16 %, 25 MHz / 9600 (div 4) -0.15 %, 30 MHz / 57600 +0.16 %,
   24 MHz / 230400 +0.16 %.
 
-**Not run yet** (needs your machine): every cocotb test (`test_extra`, `test_random_push`, `test_od`), the
-26 RTL mutants, the formal jobs, and a new hardening/gate-level run (not needed, `src/` did not change).
+**Since then, in GitHub Actions:** all 19 core RTL tests pass (`core` workflow: the original 9, the nine extra scenarios and `test_random_push`), `test_od` passes on the RTL and the gate-level netlist, the four formal tasks pass (bounded), and `gds`, `precheck` and `gl_test` are green with LibreLane 3.1.0.dev4. **Still not run:** the 26 RTL mutants (one simulation each).
+
 
 ## What the new checks found
 
